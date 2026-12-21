@@ -1,0 +1,213 @@
+from __future__ import annotations
+
+import hmac
+import json
+import logging
+import re
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
+from urllib.parse import parse_qs, urlsplit
+
+from .config import Config
+from .db import Database
+
+
+class ApiHttpServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+
+def _minutes(value: str) -> int:
+    if not isinstance(value, str) or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", value):
+        raise ValueError("time must use HH:MM")
+    hour, minute = value.split(":")
+    return int(hour) * 60 + int(minute)
+
+
+def _time(value: int) -> str:
+    return f"{value // 60:02d}:{value % 60:02d}"
+
+
+def _schedule(item: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": item["id"],
+        "name": item["name"],
+        "weekdays": item["weekdays"],
+        "start": _time(item["start_minute"]),
+        "end": _time(item["end_minute"]),
+        "temperature": item["temperature"],
+        "priority": item["priority"],
+        "enabled": item["enabled"],
+    }
+
+
+def create_server(config: Config, database: Database, host: str | None = None, port: int | None = None) -> ApiHttpServer:
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "domopoel"
+
+        def do_GET(self) -> None:
+            parsed = urlsplit(self.path)
+            if parsed.path == "/api/v1/health":
+                self._send(200, {"status": "ok"})
+                return
+            if not self._authorized():
+                self._send(401, {"error": "unauthorized"})
+                return
+            query = parse_qs(parsed.query)
+            try:
+                if parsed.path == "/api/v1/state":
+                    state = database.latest_measurement()
+                    self._send(200 if state else 404, state or {"error": "no_measurement"})
+                elif parsed.path == "/api/v1/measurements":
+                    self._send(200, {"measurements": database.list_measurements(self._limit(query))})
+                elif parsed.path == "/api/v1/alarms":
+                    active = query.get("active", ["false"])[0].lower() in {"1", "true", "yes"}
+                    self._send(200, {"alarms": database.list_alarms(active, self._limit(query))})
+                elif parsed.path == "/api/v1/commands":
+                    self._send(200, {"commands": database.list_commands(self._limit(query))})
+                elif parsed.path == "/api/v1/schedules":
+                    items = [_schedule(item) for item in database.list_schedules()]
+                    self._send(200, {"schedules": items})
+                elif parsed.path == "/api/v1/config":
+                    self._send(
+                        200,
+                        {
+                            "allow_writes": config.allow_writes,
+                            "scheduler_enabled": config.scheduler_enabled,
+                            "setpoint_min": config.setpoint_min,
+                            "setpoint_max": config.setpoint_max,
+                            "timezone": str(config.timezone),
+                        },
+                    )
+                else:
+                    self._send(404, {"error": "not_found"})
+            except ValueError as error:
+                self._send(400, {"error": str(error)})
+
+        def do_POST(self) -> None:
+            parsed = urlsplit(self.path)
+            if not self._authorized():
+                self._send(401, {"error": "unauthorized"})
+                return
+            try:
+                payload = self._json_body()
+                if parsed.path == "/api/v1/setpoint":
+                    self._setpoint(payload)
+                elif parsed.path == "/api/v1/schedules":
+                    self._create_schedule(payload)
+                else:
+                    self._send(404, {"error": "not_found"})
+            except ValueError as error:
+                self._send(400, {"error": str(error)})
+
+        def do_DELETE(self) -> None:
+            parsed = urlsplit(self.path)
+            if not self._authorized():
+                self._send(401, {"error": "unauthorized"})
+                return
+            match = re.fullmatch(r"/api/v1/schedules/(\d+)", parsed.path)
+            if not match:
+                self._send(404, {"error": "not_found"})
+                return
+            if database.delete_schedule(int(match.group(1))):
+                self._send(204, None)
+            else:
+                self._send(404, {"error": "not_found"})
+
+        def _setpoint(self, payload: dict[str, Any]) -> None:
+            temperature = payload.get("temperature")
+            if type(temperature) is not int:
+                raise ValueError("temperature must be an integer")
+            if not config.setpoint_min <= temperature <= config.setpoint_max:
+                raise ValueError("temperature is outside configured bounds")
+            if not config.allow_writes:
+                self._send(403, {"error": "writes_disabled"})
+                return
+            command_id = database.create_command(
+                "setpoint",
+                {"temperature": temperature, "source": "api"},
+            )
+            self._send(202, {"command_id": command_id, "status": "pending"})
+
+        def _create_schedule(self, payload: dict[str, Any]) -> None:
+            name = payload.get("name")
+            if not isinstance(name, str) or not 1 <= len(name.strip()) <= 80:
+                raise ValueError("name must contain 1..80 characters")
+            weekdays = payload.get("weekdays")
+            if not isinstance(weekdays, list) or not weekdays:
+                raise ValueError("weekdays must be a non-empty list")
+            if any(type(day) is not int or not 1 <= day <= 7 for day in weekdays):
+                raise ValueError("weekdays must contain ISO days 1..7")
+            start = _minutes(payload.get("start"))
+            end = _minutes(payload.get("end"))
+            if end <= start:
+                raise ValueError("end must be later than start")
+            temperature = payload.get("temperature")
+            if type(temperature) is not int or not config.setpoint_min <= temperature <= config.setpoint_max:
+                raise ValueError("temperature is outside configured bounds")
+            priority = payload.get("priority", 0)
+            if type(priority) is not int or not -100 <= priority <= 100:
+                raise ValueError("priority must be an integer within -100..100")
+            schedule_id = database.create_schedule(
+                name.strip(),
+                sorted(set(weekdays)),
+                start,
+                end,
+                temperature,
+                priority,
+            )
+            self._send(201, {"id": schedule_id})
+
+        def _json_body(self) -> dict[str, Any]:
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                raise ValueError("invalid Content-Length") from None
+            if not 0 < length <= 65536:
+                raise ValueError("invalid request size")
+            try:
+                payload = json.loads(self.rfile.read(length))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                raise ValueError("body must be JSON") from None
+            if not isinstance(payload, dict):
+                raise ValueError("body must be an object")
+            return payload
+
+        def _limit(self, query: dict[str, list[str]]) -> int:
+            raw = query.get("limit", ["100"])[0]
+            try:
+                value = int(raw)
+            except ValueError:
+                raise ValueError("limit must be an integer") from None
+            if not 1 <= value <= 1000:
+                raise ValueError("limit must be within 1..1000")
+            return value
+
+        def _authorized(self) -> bool:
+            provided = self.headers.get("Authorization", "").encode("utf-8")
+            expected = f"Bearer {config.api_token}".encode("utf-8")
+            return hmac.compare_digest(provided, expected)
+
+        def _send(self, status: int, payload: Any) -> None:
+            body = b"" if payload is None else json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            if body:
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.end_headers()
+            if body:
+                self.wfile.write(body)
+
+        def log_message(self, format: str, *args: Any) -> None:
+            logging.info("api %s", format % args)
+
+    return ApiHttpServer((host or config.api_host, port if port is not None else config.api_port), Handler)
+
+
+def serve_api(config: Config, database: Database) -> None:
+    server = create_server(config, database)
+    logging.info("API listening on %s:%d", config.api_host, config.api_port)
+    try:
+        server.serve_forever()
+    finally:
+        server.server_close()

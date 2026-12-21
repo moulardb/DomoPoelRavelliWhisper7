@@ -1,2 +1,214 @@
 # domopoel
-Domotisation du poel à granule
+
+Domotisation locale d’un poêle à granulés Ravelli Whisper 7 avec module Smart Wi‑Fi/WiNET **model 8 — KTR-AIR BLDC**, firmware 0.51.
+
+Le projet fournit un collecteur Docker, une base SQLite, une API authentifiée, des plages de chauffage et des alertes Android via ntfy. **Le pilotage est désactivé par défaut.**
+
+## Architecture
+
+- `collector` : interroge le module toutes les 30 secondes, enregistre les mesures et détecte les alarmes.
+- `api` : expose l’état, l’historique, les alarmes, les commandes et les programmes.
+- `ntfy` : serveur de notifications privé pour l’application Android.
+- SQLite en mode WAL, partagé par `collector` et `api` sur le volume `domopoel-data`.
+
+Le collecteur est le seul composant qui communique avec le poêle. L’API dépose les consignes dans SQLite ; le collecteur les exécute lors d’un passage suivant.
+
+## Démarrage en lecture seule
+
+```bash
+cp .env.example .env
+python3 -c 'import secrets; print(secrets.token_urlsafe(32))'
+```
+
+Dans `.env`, renseigner :
+
+- `STOVE_HOST` avec l’adresse IP du module ;
+- `API_TOKEN` avec le token généré ;
+- `NTFY_TOPIC` avec un nom de topic long et non devinable.
+
+Puis :
+
+```bash
+docker compose up -d --build
+docker compose ps
+```
+
+L’API et ntfy sont publiés sur `127.0.0.1` par défaut. Ne pas les exposer directement sur Internet.
+
+Vérifier la collecte :
+
+```bash
+curl -sS -H "Authorization: Bearer VOTRE_TOKEN" \
+  http://127.0.0.1:8080/api/v1/state
+```
+
+Pour une collecte ponctuelle sans Docker :
+
+```bash
+DOMOPOEL_MODE=once \
+STOVE_HOST=192.168.1.XX \
+DB_PATH=/tmp/domopoel.db \
+API_TOKEN=local-test \
+python3 -m app
+```
+
+## Configuration
+
+| Variable | Défaut | Rôle |
+|---|---:|---|
+| `STOVE_HOST` | `127.0.0.1` | IP ou nom d’hôte du module, sans schéma ni chemin |
+| `POLL_INTERVAL` | `30` | Intervalle de collecte en secondes |
+| `REQUEST_TIMEOUT` | `5` | Timeout HTTP en secondes |
+| `API_TOKEN` | obligatoire | Token Bearer de l’API |
+| `ALLOW_WRITES` | `false` | Autorise les écritures de consigne |
+| `SCHEDULER_ENABLED` | `false` | Active l’application des plages horaires |
+| `SETPOINT_MIN` / `SETPOINT_MAX` | `5` / `40` | Bornes acceptées, dans la limite constructeur 5..40 °C |
+| `TZ` | `Europe/Paris` | Fuseau des programmes |
+| `BIND_ADDRESS` | `127.0.0.1` | Adresse hôte sur laquelle publier API et ntfy |
+| `NTFY_TOKEN` | vide | Token de publication du collecteur |
+
+## API
+
+Toutes les routes sauf `/api/v1/health` exigent :
+
+```text
+Authorization: Bearer VOTRE_TOKEN
+```
+
+| Méthode | Route | Rôle |
+|---|---|---|
+| `GET` | `/api/v1/state` | Dernière mesure |
+| `GET` | `/api/v1/measurements?limit=100` | Historique |
+| `GET` | `/api/v1/alarms?active=true` | Alarmes actives ou historique |
+| `GET` | `/api/v1/commands?limit=100` | Commandes et leur résultat |
+| `POST` | `/api/v1/setpoint` | Dépose une consigne |
+| `GET` | `/api/v1/schedules` | Liste les programmes |
+| `POST` | `/api/v1/schedules` | Crée un programme |
+| `DELETE` | `/api/v1/schedules/ID` | Supprime un programme |
+| `GET` | `/api/v1/config` | Bornes et état des sécurités |
+
+Exemple de consigne, uniquement si `ALLOW_WRITES=true` :
+
+```bash
+curl -sS -X POST \
+  -H "Authorization: Bearer VOTRE_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"temperature":21}' \
+  http://127.0.0.1:8080/api/v1/setpoint
+```
+
+La réponse `202` signifie que la commande est en attente, pas que le poêle l’a déjà appliquée. Consulter `/api/v1/commands` pour connaître le résultat.
+
+## Plan de chauffage
+
+Exemple : 21 °C du lundi au vendredi, de 06:30 à 08:00 :
+
+```bash
+curl -sS -X POST \
+  -H "Authorization: Bearer VOTRE_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"Matin","weekdays":[1,2,3,4,5],"start":"06:30","end":"08:00","temperature":21,"priority":10}' \
+  http://127.0.0.1:8080/api/v1/schedules
+```
+
+Règles :
+
+- jours ISO : `1` = lundi, `7` = dimanche ;
+- heure de fin exclue et obligatoirement postérieure à l’heure de début ;
+- pas de plage traversant minuit dans ce MVP ;
+- en cas de chevauchement, la priorité la plus élevée gagne ;
+- une plage n’est appliquée qu’à son activation ou si sa consigne change ;
+- hors plage, aucune commande n’est envoyée ;
+- aucun allumage ou extinction automatique n’est implémenté.
+
+Les programmes peuvent être créés en lecture seule. Leur application exige à la fois `ALLOW_WRITES=true` et `SCHEDULER_ENABLED=true`.
+
+## Activer le pilotage
+
+Après validation de la collecte et des valeurs affichées :
+
+```text
+ALLOW_WRITES=true
+SCHEDULER_ENABLED=false
+```
+
+Redémarrer le collecteur, tester une seule consigne manuelle, puis activer le planificateur si nécessaire :
+
+```bash
+docker compose up -d --force-recreate collector
+```
+
+Sécurités implémentées :
+
+- écritures et planificateur désactivés par défaut ;
+- seul le registre de consigne ambiante `50` peut être écrit ;
+- aucune commande marche/arrêt ;
+- bornes de température configurables ;
+- relecture de l’état immédiatement avant chaque écriture ;
+- refus si le registre d’alarme est absent, si une alarme est présente ou si l’état est inconnu ;
+- pas de redirection HTTP ;
+- aucune répétition automatique après un échec ou une interruption ;
+- statut `unknown` lorsqu’une écriture n’a pas été confirmée.
+
+Un poêle à granulés est un appareil de combustion. Ne pas l’allumer à distance sans vérifier que la pièce et l’installation sont sûres. Les sécurités propres au poêle restent prioritaires.
+
+## Notifications Android
+
+Le serveur ntfy est configuré avec `deny-all` : il faut créer des utilisateurs et leurs droits avant usage.
+
+```bash
+docker compose exec -it ntfy ntfy user add --role=admin admin
+docker compose exec -it ntfy ntfy user add collector
+docker compose exec ntfy ntfy access collector domopoel-alerts write-only
+docker compose exec ntfy ntfy token add collector
+```
+
+Copier le token affiché dans `NTFY_TOKEN` du fichier `.env`, puis :
+
+```bash
+docker compose up -d --force-recreate collector
+```
+
+Pour le téléphone :
+
+```bash
+docker compose exec -it ntfy ntfy user add android
+docker compose exec ntfy ntfy access android domopoel-alerts read-only
+```
+
+Dans l’application Android ntfy, ajouter le serveur `http://ADRESSE_DU_SERVEUR:8081`, se connecter avec l’utilisateur `android`, puis s’abonner au topic `domopoel-alerts`.
+
+Pour un accès hors domicile, utiliser Tailscale sur le serveur et le téléphone. Renseigner `BIND_ADDRESS` avec l’adresse Tailscale du serveur et `NTFY_EXTERNAL_URL` avec l’URL Tailscale correspondante. Ne pas ouvrir de redirection de port sur la box.
+
+## CI et Docker Hub
+
+`.github/workflows/ci.yml` exécute les tests et build les images `linux/amd64` et `linux/arm64`.
+
+La publication utilise :
+
+- le secret GitHub `DOCKERHUB_TOKEN` ;
+- la variable GitHub `DOCKERHUB_USERNAME` ;
+- le dépôt Docker Hub `USERNAME/domopoel`.
+
+Les pull requests build sans publier. La publication a lieu sur `main` et sur les tags `v*`.
+
+Pour utiliser l’image publiée au lieu du build local, définir `DOMOPOEL_IMAGE=USERNAME/domopoel:main` dans `.env`, puis exécuter `docker compose pull` avant `docker compose up -d`.
+
+## Tests
+
+Aucun package Python tiers n’est nécessaire :
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+Les tests utilisent les réponses anonymisées du module et un faux serveur HTTP. Ils ne contactent pas le poêle.
+
+## Limites du MVP
+
+- compatible uniquement avec `model 8` ;
+- pas d’interface web ;
+- pas de rétention automatique des mesures ;
+- pas d’écriture des six programmes internes du module ;
+- registres non documentés ignorés ;
+- alarme et flamme à considérer avec les réserves indiquées dans [docs/module-model8.md](docs/module-model8.md).

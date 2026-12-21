@@ -1,0 +1,88 @@
+x-app-environment: &app-environment
+  STOVE_HOST: ${STOVE_HOST:-127.0.0.1}
+  DB_PATH: /data/domopoel.db
+  POLL_INTERVAL: ${POLL_INTERVAL:-30}
+  REQUEST_TIMEOUT: ${REQUEST_TIMEOUT:-5}
+  API_TOKEN: ${API_TOKEN:?API_TOKEN must be set}
+  API_PORT: 8080
+  ALLOW_WRITES: ${ALLOW_WRITES:-false}
+  SCHEDULER_ENABLED: ${SCHEDULER_ENABLED:-false}
+  SETPOINT_MIN: ${SETPOINT_MIN:-5}
+  SETPOINT_MAX: ${SETPOINT_MAX:-40}
+  NTFY_BASE_URL: ${NTFY_INTERNAL_URL:-http://ntfy}
+  NTFY_TOPIC: ${NTFY_TOPIC:-domopoel-alerts}
+  NTFY_TOKEN: ${NTFY_TOKEN:-}
+  TZ: ${TZ:-Europe/Paris}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+
+services:
+  collector:
+    build: .
+    image: ${DOMOPOEL_IMAGE:-domopoel:local}
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      <<: *app-environment
+      DOMOPOEL_MODE: collector
+    volumes:
+      - domopoel-data:/data
+    tmpfs:
+      - /tmp
+    depends_on:
+      - ntfy
+
+  api:
+    build: .
+    image: ${DOMOPOEL_IMAGE:-domopoel:local}
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      <<: *app-environment
+      DOMOPOEL_MODE: api
+      API_HOST: 0.0.0.0
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:8080:8080"
+    volumes:
+      - domopoel-data:/data
+    tmpfs:
+      - /tmp
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v1/health', timeout=2)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  ntfy:
+    image: binwiederhier/ntfy:v2.38.4
+    init: true
+    restart: unless-stopped
+    command: serve
+    environment:
+      NTFY_BASE_URL: ${NTFY_EXTERNAL_URL:-http://127.0.0.1:8081}
+      NTFY_CACHE_FILE: /var/lib/ntfy/cache.db
+      NTFY_AUTH_FILE: /var/lib/ntfy/user.db
+      NTFY_AUTH_DEFAULT_ACCESS: deny-all
+      NTFY_ENABLE_LOGIN: "true"
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:8081:80"
+    volumes:
+      - ntfy-data:/var/lib/ntfy
+
+volumes:
+  domopoel-data:
+  ntfy-data:
