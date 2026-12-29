@@ -39,6 +39,15 @@ class WebTests(unittest.TestCase):
         self.assertCountEqual(controls, ["dashboard", "history", "schedules"])
         self.assertTrue(set(controls).issubset(self.parser.ids))
 
+    def test_history_period_filter_defaults_to_day(self) -> None:
+        match = re.search(r'<select id="history-period">(.*?)</select>', self.html, re.DOTALL)
+        self.assertIsNotNone(match)
+        options = match.group(1)
+        self.assertIn('value="day" selected', options)
+        for period in ("day", "week", "month", "year"):
+            self.assertIn(f'value="{period}"', options)
+        self.assertNotIn("history-limit", self.html + self.javascript)
+
     def test_svg_references_reference_existing_symbols(self) -> None:
         references = set(re.findall(r'href="#([^"]+)"', self.html))
         self.assertTrue(references)

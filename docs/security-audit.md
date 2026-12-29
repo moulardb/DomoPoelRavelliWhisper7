@@ -56,6 +56,14 @@ Revue du serveur HTTP, de l’interface web, du collecteur, du client Ravelli, d
 - ntfy configuré en `deny-all` par défaut.
 - Journaux limités aux chemins et événements, sans journalisation des en-têtes d’autorisation.
 
+## Rétention et diagnostic
+
+- Sauvegarder `domopoel-data` avant la première consolidation : les anciens points non conservés sont supprimés définitivement.
+- Les jours terminés sont consolidés une fois par jour local en conservant le dernier point de chaque tranche de 5 minutes ; le jour courant n’est pas modifié.
+- Les tables d’alarmes, de commandes et de planifications ne sont pas purgées.
+- `auto_vacuum=FULL` et un `wal_checkpoint(TRUNCATE)` quotidien compactent SQLite et vident le WAL. La migration d’une base existante utilise un `VACUUM` unique qui peut verrouiller brièvement la base et demande de l’espace libre temporaire.
+- La consolidation réduit le détail des mesures anciennes : une variation brève peut ne plus être visible dans le graphique, même si l’événement d’alarme reste enregistré séparément.
+
 ## Risques résiduels et recommandations
 
 - **HTTP Basic ne chiffre pas les identifiants.** Utiliser uniquement un accès local ou un VPN chiffré comme Tailscale. Ne pas exposer le port sur Internet et ne pas ouvrir de redirection sur la box.

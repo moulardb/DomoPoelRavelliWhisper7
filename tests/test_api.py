@@ -5,7 +5,9 @@ import json
 import tempfile
 import threading
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -14,6 +16,13 @@ from app.db import Database
 from app.models import StoveState, measurement_record
 
 from tests.helpers import fixture, make_config
+
+
+class FixedDateTime(datetime):
+    @classmethod
+    def now(cls, tz=None):
+        current = cls(2026, 12, 23, 12, 0, tzinfo=timezone.utc)
+        return current if tz is None else current.astimezone(tz)
 
 
 class ApiTests(unittest.TestCase):
@@ -121,8 +130,8 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(headers.get("X-Content-Type-Options"), "nosniff")
         self.assertIn("default-src 'self'", headers.get("Content-Security-Policy", ""))
         for path, marker in (
-            ("/styles.css?v=3", b".header"),
-            ("/app.js?v=3", b"refreshDashboard"),
+            ("/styles.css?v=4", b".header"),
+            ("/app.js?v=4", b"refreshDashboard"),
         ):
             with self.subTest(path=path):
                 status, _, body = self.raw_request(path, authorization)
@@ -282,6 +291,42 @@ class ApiTests(unittest.TestCase):
         status, payload = self.request("GET", "/api/v1/measurements?limit=10")
         self.assertEqual(status, 200)
         self.assertEqual(len(payload["measurements"]), 1)
+        self.assertIn("raw_json", payload["measurements"][0])
+
+    def test_measurements_period_filters(self) -> None:
+        self.start()
+        state = StoveState.from_payload(fixture("model8_category2.json"))
+        system = fixture("model8_status.json")
+        timestamps = [
+            "2026-12-23T12:00:00+00:00",
+            "2026-12-22T12:00:00+00:00",
+            "2026-12-16T12:00:00+00:00",
+            "2026-11-30T12:00:00+00:00",
+            "2025-12-23T12:00:00+00:00",
+        ]
+        for captured_at in timestamps:
+            self.database.insert_measurement(measurement_record(state, system, captured_at))
+        expected = {
+            "day": {timestamps[0]},
+            "week": {timestamps[0], timestamps[1]},
+            "month": {timestamps[0], timestamps[1], timestamps[2]},
+            "year": {timestamps[0], timestamps[1], timestamps[2], timestamps[3]},
+        }
+        with patch("app.history.datetime", FixedDateTime):
+            for period, expected_timestamps in expected.items():
+                with self.subTest(period=period):
+                    status, payload = self.request(
+                        "GET", f"/api/v1/measurements?period={period}"
+                    )
+                    self.assertEqual(status, 200)
+                    self.assertEqual(payload["period"], period)
+                    actual = {item["captured_at"] for item in payload["measurements"]}
+                    self.assertEqual(actual, expected_timestamps)
+                    for item in payload["measurements"]:
+                        self.assertNotIn("raw_json", item)
+            status, payload = self.request("GET", "/api/v1/measurements?period=all")
+            self.assertEqual(status, 400)
+            self.assertEqual(payload["error"], "period must be day, week, month or year")
 
 
 if __name__ == "__main__":

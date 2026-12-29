@@ -15,6 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from .config import Config, SETPOINT_MAX, SETPOINT_MIN
 from .db import Database
+from .history import period_bounds
 
 
 WEB_ROOT = Path(__file__).resolve().parent / "web"
@@ -91,7 +92,20 @@ def create_server(config: Config, database: Database, host: str | None = None, p
                     state = database.latest_measurement()
                     self._send(200 if state else 404, state or {"error": "no_measurement"})
                 elif parsed.path == "/api/v1/measurements":
-                    self._send(200, {"measurements": database.list_measurements(self._limit(query))})
+                    period = query.get("period", [None])[0]
+                    if period is None:
+                        self._send(200, {"measurements": database.list_measurements(self._limit(query))})
+                    else:
+                        start, end = period_bounds(period, config.timezone)
+                        self._send(
+                            200,
+                            {
+                                "measurements": database.list_history(start, end),
+                                "period": period,
+                                "start": start,
+                                "end": end,
+                            },
+                        )
                 elif parsed.path == "/api/v1/alarms":
                     active = query.get("active", ["false"])[0].lower() in {"1", "true", "yes"}
                     self._send(200, {"alarms": database.list_alarms(active, self._limit(query))})
