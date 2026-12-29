@@ -44,6 +44,15 @@ class WebTests(unittest.TestCase):
         self.assertTrue(references)
         self.assertTrue(references.issubset(set(self.parser.ids)))
 
+    def test_svg_visibility_uses_attributes_instead_of_html_property(self) -> None:
+        self.assertNotIn("icon.hidden", self.javascript)
+        self.assertEqual(self.javascript.count('icon.removeAttribute("hidden")'), 2)
+        self.assertIn('icon.setAttribute("hidden", "")', self.javascript)
+
+    def test_static_resources_are_versioned(self) -> None:
+        self.assertRegex(self.html, r'<script defer src="/app\.js\?v=[^"]+"></script>')
+        self.assertRegex(self.html, r'<link rel="stylesheet" href="/styles\.css\?v=[^"]+">')
+
     def test_live_setpoint_controls_are_disabled_by_default(self) -> None:
         for element_id in ("setpoint-minus", "setpoint-plus", "setpoint-review", "setpoint-confirm"):
             with self.subTest(element_id=element_id):

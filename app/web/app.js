@@ -107,19 +107,19 @@ function renderStatusIcon(state, alarmMessages) {
   const icon = byId("status-icon");
   const use = byId("status-icon-use");
   if (alarmMessages.length > 0) {
-    icon.hidden = false;
+    icon.removeAttribute("hidden");
     icon.setAttribute("class", "status-icon status-icon-alarm");
     use.setAttribute("href", "#icon-alarm");
     return;
   }
   const running = state && state.status && state.status !== "off" && state.status !== "unknown";
   if (running) {
-    icon.hidden = false;
+    icon.removeAttribute("hidden");
     icon.setAttribute("class", "status-icon status-icon-flame");
     use.setAttribute("href", "#icon-flame");
     return;
   }
-  icon.hidden = true;
+  icon.setAttribute("hidden", "");
 }
 
 function renderAlarms(state, alarms) {

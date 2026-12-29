@@ -106,8 +106,8 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(headers.get("X-Content-Type-Options"), "nosniff")
         self.assertIn("default-src 'self'", headers.get("Content-Security-Policy", ""))
         for path, marker in (
-            ("/styles.css", b".header"),
-            ("/app.js", b"refreshDashboard"),
+            ("/styles.css?v=2", b".header"),
+            ("/app.js?v=2", b"refreshDashboard"),
         ):
             with self.subTest(path=path):
                 status, _, body = self.raw_request(path, authorization)
