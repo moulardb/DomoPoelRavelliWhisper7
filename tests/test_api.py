@@ -53,10 +53,25 @@ class ApiTests(unittest.TestCase):
             return error.code, json.loads(raw) if raw else None
 
     def raw_request(
-        self, path: str, authorization: str | None = None, method: str = "GET"
+        self,
+        path: str,
+        authorization: str | None = None,
+        method: str = "GET",
+        payload: dict | None = None,
+        origin: str | None = None,
+        content_type: str | None = None,
+        fetch_site: str | None = None,
     ):
         headers = {"Authorization": authorization} if authorization else {}
-        request = Request(self.base + path, headers=headers, method=method)
+        data = None
+        if payload is not None:
+            data = json.dumps(payload).encode("utf-8")
+            headers["Content-Type"] = content_type or "application/json"
+        if origin is not None:
+            headers["Origin"] = origin
+        if fetch_site is not None:
+            headers["Sec-Fetch-Site"] = fetch_site
+        request = Request(self.base + path, data=data, headers=headers, method=method)
         try:
             with urlopen(request, timeout=2) as response:
                 return response.status, response.headers, response.read()
@@ -106,8 +121,8 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(headers.get("X-Content-Type-Options"), "nosniff")
         self.assertIn("default-src 'self'", headers.get("Content-Security-Policy", ""))
         for path, marker in (
-            ("/styles.css?v=2", b".header"),
-            ("/app.js?v=2", b"refreshDashboard"),
+            ("/styles.css?v=3", b".header"),
+            ("/app.js?v=3", b"refreshDashboard"),
         ):
             with self.subTest(path=path):
                 status, _, body = self.raw_request(path, authorization)
@@ -134,6 +149,8 @@ class ApiTests(unittest.TestCase):
         status, _, _ = self.raw_request("/logout", "Bearer test-token", "POST")
         self.assertEqual(status, 401)
         status, _, _ = self.raw_request("/logout", authorization, "POST")
+        self.assertEqual(status, 403)
+        status, _, _ = self.raw_request("/logout", authorization, "POST", origin=self.base)
         self.assertEqual(status, 204)
 
         status, headers, _ = self.raw_request("/")
@@ -159,6 +176,75 @@ class ApiTests(unittest.TestCase):
         command = self.database.list_commands()[0]
         self.assertEqual(command["payload"]["temperature"], 21)
         self.assertEqual(command["status"], "pending")
+
+    def test_setpoint_hard_bounds_are_five_to_twenty_eight(self) -> None:
+        self.start(allow_writes=True)
+        for temperature in (-1, 0, 29, 40):
+            with self.subTest(temperature=temperature):
+                status, payload = self.request(
+                    "POST", "/api/v1/setpoint", {"temperature": temperature}
+                )
+                self.assertEqual(status, 400)
+                self.assertEqual(payload["error"], "temperature is outside configured bounds")
+        self.assertEqual(self.database.list_commands(), [])
+        status, payload = self.request("POST", "/api/v1/setpoint", {"temperature": 28})
+        self.assertEqual(status, 202)
+        self.assertEqual(payload["status"], "pending")
+
+    def test_basic_writes_require_same_origin(self) -> None:
+        self.start(allow_writes=True)
+        authorization = self.basic("admin", "test-password")
+        for origin in (None, "null", "https://evil.example"):
+            with self.subTest(origin=origin):
+                status, _, body = self.raw_request(
+                    "/api/v1/setpoint",
+                    authorization,
+                    "POST",
+                    {"temperature": 21},
+                    origin=origin,
+                )
+                self.assertEqual(status, 403)
+                self.assertEqual(json.loads(body)["error"], "cross_origin_write_refused")
+        status, _, _ = self.raw_request(
+            "/api/v1/setpoint",
+            "Bearer test-token",
+            "POST",
+            {"temperature": 21},
+            origin="https://evil.example",
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(self.database.list_commands(), [])
+
+        status, _, _ = self.raw_request(
+            "/api/v1/setpoint",
+            authorization,
+            "POST",
+            {"temperature": 21},
+            origin=self.base,
+        )
+        self.assertEqual(status, 202)
+        status, _, _ = self.raw_request(
+            "/api/v1/setpoint",
+            authorization,
+            "POST",
+            {"temperature": 22},
+            fetch_site="same-origin",
+        )
+        self.assertEqual(status, 202)
+        self.assertEqual(len(self.database.list_commands()), 2)
+
+    def test_write_requires_json_content_type(self) -> None:
+        self.start(allow_writes=True)
+        status, _, body = self.raw_request(
+            "/api/v1/setpoint",
+            "Bearer test-token",
+            "POST",
+            {"temperature": 21},
+            content_type="text/plain",
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(json.loads(body)["error"], "content type must be application/json")
+        self.assertEqual(self.database.list_commands(), [])
 
     def test_schedule_validation_and_crud(self) -> None:
         self.start()

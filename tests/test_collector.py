@@ -72,6 +72,18 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(self.database.list_commands()[0]["status"], "applied")
         self.assertEqual(self.database.list_commands()[0]["id"], command_id)
 
+    def test_out_of_bounds_setpoint_is_rejected_without_writing(self) -> None:
+        collector = self.collector(allow_writes=True)
+        self.database.create_command("setpoint", {"temperature": 0})
+        self.database.create_command("setpoint", {"temperature": 29})
+        collector.poll_once()
+        self.assertEqual(self.client.writes, [])
+        commands = self.database.list_commands()
+        self.assertEqual(len(commands), 2)
+        for command in commands:
+            self.assertEqual(command["status"], "rejected")
+            self.assertEqual(command["response"], "invalid_setpoint")
+
     def test_alarm_blocks_setpoint(self) -> None:
         collector = self.collector(allow_writes=True)
         self.client.payload["params"] = [[key, 7 if key == 3 else value] for key, value in self.client.payload["params"]]

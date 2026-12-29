@@ -65,10 +65,12 @@ python3 -m app
 | `WEB_PASSWORD` | obligatoire | Mot de passe Basic de l’interface web, utilisateur `admin` |
 | `ALLOW_WRITES` | `false` | Autorise les écritures de consigne |
 | `SCHEDULER_ENABLED` | `false` | Active l’application des plages horaires |
-| `SETPOINT_MIN` / `SETPOINT_MAX` | `5` / `40` | Bornes acceptées, dans la limite constructeur 5..40 °C |
+| `SETPOINT_MIN` / `SETPOINT_MAX` | `5` / `28` | Bornes de sécurité acceptées, dans la plage imposée 5..28 °C |
 | `TZ` | `Europe/Paris` | Fuseau des programmes |
 | `BIND_ADDRESS` | `127.0.0.1` | Adresse hôte sur laquelle publier API et ntfy |
 | `NTFY_TOKEN` | vide | Token de publication du collecteur |
+
+La plage 5..28 °C est volontairement plus stricte que la plage constructeur. Une configuration hors de ces bornes empêche le démarrage : remplacer notamment toute ancienne valeur `SETPOINT_MAX=40` par `28`.
 
 ## API
 
@@ -79,6 +81,8 @@ Authorization: Bearer VOTRE_TOKEN
 ```
 
 L’interface `/` et ses ressources statiques exigent exclusivement l’authentification Basic.
+
+Les POST `/api/v1` exigent `Content-Type: application/json`. Les écritures Basic exigent une origine identique à l’interface (`Origin` correspondant à `Host`, ou `Sec-Fetch-Site: same-origin`) ; les origines croisées sont refusées avec `403 cross_origin_write_refused`. Les clients Bearer sans en-tête `Origin` restent compatibles pour les scripts.
 
 | Méthode | Route | Rôle |
 |---|---|---|
@@ -114,7 +118,7 @@ Lorsque `ALLOW_WRITES=true`, les boutons `+` et `−` préparent une nouvelle co
 
 L’utilisateur est toujours `admin` ; le mot de passe est lu depuis `WEB_PASSWORD`. Le bouton **Déconnexion** change le realm Basic pour demander une nouvelle authentification et affiche `/logged-out`. Selon le navigateur, fermer l’onglet reste nécessaire pour effacer les identifiants Basic mis en cache. L’interface utilise uniquement des fichiers locaux, sans CDN ni dépendance JavaScript, et adapte son affichage aux écrans mobiles.
 
-Basic ne chiffre pas les identifiants : utiliser l’interface uniquement en local ou dans un tunnel privé chiffré comme Tailscale. Ne pas ouvrir de redirection de port sur la box.
+Basic ne chiffre pas les identifiants : utiliser l’interface uniquement en local ou dans un tunnel privé chiffré comme Tailscale. Ne pas ouvrir de redirection de port sur la box. Le détail de l’audit et les risques résiduels sont documentés dans [docs/security-audit.md](docs/security-audit.md).
 
 ## Plan de chauffage
 
@@ -160,7 +164,7 @@ Sécurités implémentées :
 - écritures et planificateur désactivés par défaut ;
 - seul le registre de consigne ambiante `50` peut être écrit ;
 - aucune commande marche/arrêt ;
-- bornes de température configurables ;
+- plage logicielle imposée de 5 à 28 °C, vérifiée dans l’API et dans le collecteur ;
 - relecture de l’état immédiatement avant chaque écriture ;
 - refus si le registre d’alarme est absent, si une alarme est présente ou si l’état est inconnu ;
 - pas de redirection HTTP ;

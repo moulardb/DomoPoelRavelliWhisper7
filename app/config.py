@@ -6,6 +6,10 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 
+SETPOINT_HARD_MIN = 5
+SETPOINT_HARD_MAX = 28
+
+
 def _boolean(name: str, default: bool = False) -> bool:
     value = os.getenv(name)
     if value is None:
@@ -38,6 +42,10 @@ class Config:
     ntfy_token: str | None
     timezone: ZoneInfo
 
+    def __post_init__(self) -> None:
+        if not SETPOINT_HARD_MIN <= self.setpoint_min <= self.setpoint_max <= SETPOINT_HARD_MAX:
+            raise ValueError("setpoint bounds must be within 5..28")
+
     @classmethod
     def from_env(cls) -> "Config":
         mode = os.getenv("DOMOPOEL_MODE", "collector").strip().lower()
@@ -49,14 +57,12 @@ class Config:
         poll_interval = float(os.getenv("POLL_INTERVAL", "30"))
         request_timeout = float(os.getenv("REQUEST_TIMEOUT", "5"))
         api_port = int(os.getenv("API_PORT", "8080"))
-        setpoint_min = int(os.getenv("SETPOINT_MIN", "5"))
-        setpoint_max = int(os.getenv("SETPOINT_MAX", "40"))
+        setpoint_min = int(os.getenv("SETPOINT_MIN", str(SETPOINT_HARD_MIN)))
+        setpoint_max = int(os.getenv("SETPOINT_MAX", str(SETPOINT_HARD_MAX)))
         if poll_interval <= 0 or request_timeout <= 0:
             raise ValueError("polling and timeout values must be positive")
         if not 1 <= api_port <= 65535:
             raise ValueError("API_PORT is invalid")
-        if not 5 <= setpoint_min <= setpoint_max <= 40:
-            raise ValueError("setpoint bounds must be within 5..40")
         api_token = os.getenv("API_TOKEN", "")
         web_password = os.getenv("WEB_PASSWORD", "")
         if mode in {"api", "both"} and not api_token:

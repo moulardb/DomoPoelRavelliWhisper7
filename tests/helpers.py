@@ -30,7 +30,7 @@ def make_config(db_path: Path, **overrides) -> Config:
         "allow_writes": False,
         "scheduler_enabled": False,
         "setpoint_min": 5,
-        "setpoint_max": 40,
+        "setpoint_max": 28,
         "ntfy_base_url": None,
         "ntfy_topic": "test-alerts",
         "ntfy_token": None,

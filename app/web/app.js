@@ -24,6 +24,8 @@ const errorNames = {
   no_measurement: "Aucune mesure n’a encore été collectée.",
   writes_disabled: "L’écriture des consignes est désactivée.",
   unauthorized: "Authentification refusée. Rechargez la page pour vous reconnecter.",
+  cross_origin_write_refused: "Écriture refusée : la requête ne vient pas de cette interface.",
+  "content type must be application/json": "Le format de la requête est invalide.",
   "time must use HH:MM": "Les horaires doivent être au format HH:MM.",
   "end must be later than start": "L’heure de fin doit être postérieure à l’heure de début.",
   "weekdays must be a non-empty list": "Sélectionnez au moins un jour.",
@@ -150,7 +152,7 @@ function updateSetpointControls() {
     setpointTarget = latestState.setpoint;
   }
   const minimum = currentConfig ? currentConfig.setpoint_min : 5;
-  const maximum = currentConfig ? currentConfig.setpoint_max : 40;
+  const maximum = currentConfig ? currentConfig.setpoint_max : 28;
   if (currentConfig && Number.isFinite(setpointTarget)) {
     setpointTarget = Math.max(minimum, Math.min(maximum, setpointTarget));
   }

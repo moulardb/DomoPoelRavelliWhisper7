@@ -122,10 +122,16 @@ def create_server(config: Config, database: Database, host: str | None = None, p
                 if not self._basic_authorized():
                     self._unauthorized()
                     return
+                if not self._write_origin_allowed():
+                    self._send(403, {"error": "cross_origin_write_refused"})
+                    return
                 self._logout()
                 return
             if not self._authorized():
                 self._unauthorized()
+                return
+            if not self._write_origin_allowed():
+                self._send(403, {"error": "cross_origin_write_refused"})
                 return
             try:
                 payload = self._json_body()
@@ -142,6 +148,9 @@ def create_server(config: Config, database: Database, host: str | None = None, p
             parsed = urlsplit(self.path)
             if not self._authorized():
                 self._unauthorized()
+                return
+            if not self._write_origin_allowed():
+                self._send(403, {"error": "cross_origin_write_refused"})
                 return
             match = re.fullmatch(r"/api/v1/schedules/(\d+)", parsed.path)
             if not match:
@@ -197,6 +206,9 @@ def create_server(config: Config, database: Database, host: str | None = None, p
             self._send(201, {"id": schedule_id})
 
         def _json_body(self) -> dict[str, Any]:
+            content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+            if content_type != "application/json":
+                raise ValueError("content type must be application/json")
             try:
                 length = int(self.headers.get("Content-Length", "0"))
             except ValueError:
@@ -220,6 +232,29 @@ def create_server(config: Config, database: Database, host: str | None = None, p
             if not 1 <= value <= 1000:
                 raise ValueError("limit must be within 1..1000")
             return value
+
+        def _write_origin_allowed(self) -> bool:
+            fetch_site = self.headers.get("Sec-Fetch-Site", "").lower()
+            if fetch_site in {"cross-site", "same-site"}:
+                return False
+            origin = self.headers.get("Origin")
+            if origin is not None:
+                if not origin or "," in origin:
+                    return False
+                try:
+                    parsed = urlsplit(origin)
+                except ValueError:
+                    return False
+                host = self.headers.get("Host", "")
+                return (
+                    parsed.scheme in {"http", "https"}
+                    and parsed.netloc.lower() == host.lower()
+                    and not parsed.path
+                    and not parsed.query
+                    and not parsed.fragment
+                )
+            scheme = self.headers.get("Authorization", "").partition(" ")[0].lower()
+            return scheme != "basic" or fetch_site == "same-origin"
 
         def _authorized(self) -> bool:
             provided = self.headers.get("Authorization", "").encode("utf-8")
