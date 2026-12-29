@@ -21,8 +21,43 @@ jobs:
           python-version: "3.12"
       - run: python -m unittest discover -s tests -v
 
-  docker:
+  smoke:
     needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build smoke image
+        run: docker build -t domopoel:smoke .
+      - name: Start image with default mode
+        run: |
+          docker run -d --rm \
+            --name domopoel-smoke \
+            -p 127.0.0.1:18080:8080 \
+            -e API_TOKEN=smoke-test \
+            -e STOVE_HOST=127.0.0.1 \
+            -e DB_PATH=/tmp/domopoel.db \
+            -e NTFY_BASE_URL= \
+            domopoel:smoke
+      - name: Check default collector and API startup
+        run: |
+          ready=false
+          for attempt in {1..30}; do
+            if curl -fsS http://127.0.0.1:18080/api/v1/health >/dev/null 2>&1; then
+              ready=true
+              break
+            fi
+            sleep 1
+          done
+          docker logs domopoel-smoke > /tmp/domopoel-smoke.log 2>&1
+          cat /tmp/domopoel-smoke.log
+          test "$ready" = true
+          ! grep -q 'Traceback' /tmp/domopoel-smoke.log
+      - name: Stop smoke container
+        if: always()
+        run: docker rm -f domopoel-smoke
+
+  docker:
+    needs: [test, smoke]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

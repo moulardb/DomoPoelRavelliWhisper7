@@ -19,6 +19,20 @@ class ConfigTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 Config.from_env()
 
+    def test_both_mode_is_accepted_with_an_api_token(self) -> None:
+        with patch.dict(
+            os.environ,
+            {"DOMOPOEL_MODE": "both", "API_TOKEN": "test-token"},
+            clear=True,
+        ):
+            config = Config.from_env()
+        self.assertEqual(config.mode, "both")
+
+    def test_both_mode_requires_an_api_token(self) -> None:
+        with patch.dict(os.environ, {"DOMOPOEL_MODE": "both"}, clear=True):
+            with self.assertRaises(ValueError):
+                Config.from_env()
+
     def test_invalid_boolean_is_refused(self) -> None:
         with patch.dict(os.environ, {"ALLOW_WRITES": "perhaps"}, clear=True):
             with self.assertRaises(ValueError):

@@ -40,8 +40,8 @@ class Config:
     @classmethod
     def from_env(cls) -> "Config":
         mode = os.getenv("DOMOPOEL_MODE", "collector").strip().lower()
-        if mode not in {"collector", "api", "once"}:
-            raise ValueError("DOMOPOEL_MODE must be collector, api or once")
+        if mode not in {"collector", "api", "once", "both"}:
+            raise ValueError("DOMOPOEL_MODE must be collector, api, once or both")
         stove_host = os.getenv("STOVE_HOST", "127.0.0.1").strip()
         if not stove_host:
             raise ValueError("STOVE_HOST is required")
@@ -57,8 +57,8 @@ class Config:
         if not 5 <= setpoint_min <= setpoint_max <= 40:
             raise ValueError("setpoint bounds must be within 5..40")
         api_token = os.getenv("API_TOKEN", "")
-        if mode == "api" and not api_token:
-            raise ValueError("API_TOKEN is required in api mode")
+        if mode in {"api", "both"} and not api_token:
+            raise ValueError("API_TOKEN is required in api or both mode")
         ntfy_base_url = os.getenv("NTFY_BASE_URL", "").strip() or None
         ntfy_token = os.getenv("NTFY_TOKEN", "").strip() or None
         return cls(
