@@ -114,6 +114,7 @@ button:disabled {
 }
 
 .status-icon {
+  display: block;
   width: 1.2rem;
   height: 1.2rem;
   flex: 0 0 auto;
