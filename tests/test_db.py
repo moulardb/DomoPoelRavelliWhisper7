@@ -5,8 +5,10 @@ import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date
 from pathlib import Path
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 from app.db import Database
 from app.models import StoveState, measurement_record
@@ -22,9 +24,9 @@ class DatabaseTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.temporary.cleanup()
 
-    def record(self) -> dict:
+    def record(self, captured_at: str = "2026-12-21T19:21:00+00:00") -> dict:
         state = StoveState.from_payload(fixture("model8_category2.json"))
-        return measurement_record(state, fixture("model8_status.json"), "2026-12-21T19:21:00+00:00")
+        return measurement_record(state, fixture("model8_status.json"), captured_at)
 
     def test_measurement_roundtrip(self) -> None:
         measurement_id = self.database.insert_measurement(self.record())
@@ -34,6 +36,76 @@ class DatabaseTests(unittest.TestCase):
         self.assertEqual(latest["setpoint"], 21)
         self.assertIsInstance(latest["raw_json"], dict)
         self.assertEqual(len(self.database.list_measurements()), 1)
+
+    def test_auto_vacuum_is_enabled(self) -> None:
+        with self.database._connect() as connection:
+            mode = connection.execute("PRAGMA auto_vacuum").fetchone()[0]
+        self.assertEqual(mode, 1)
+
+    def test_existing_database_is_migrated_to_auto_vacuum(self) -> None:
+        path = Path(self.temporary.name) / "legacy.db"
+        connection = sqlite3.connect(path)
+        connection.execute("CREATE TABLE legacy (id INTEGER)")
+        connection.execute("INSERT INTO legacy VALUES (1)")
+        connection.commit()
+        connection.close()
+
+        database = Database(path)
+
+        with database._connect() as connection:
+            mode = connection.execute("PRAGMA auto_vacuum").fetchone()[0]
+            preserved = connection.execute("SELECT COUNT(*) FROM legacy").fetchone()[0]
+        self.assertEqual(mode, 1)
+        self.assertEqual(preserved, 1)
+
+    def test_downsample_keeps_last_five_minute_point_and_current_day(self) -> None:
+        timestamps = [
+            "2026-12-21T23:58:00+00:00",
+            "2026-12-21T23:59:00+00:00",
+            "2026-12-22T00:01:00+00:00",
+            "2026-12-22T00:04:00+00:00",
+            "2026-12-22T00:05:00+00:00",
+            "2026-12-22T00:09:00+00:00",
+            "2026-12-22T00:10:00+00:00",
+            "2026-12-22T23:30:00+00:00",
+            "2026-12-22T23:31:00+00:00",
+        ]
+        for index, captured_at in enumerate(timestamps):
+            record = self.record(captured_at)
+            record["ambient_temperature"] = float(index)
+            self.database.insert_measurement(record)
+        self.database.raise_alarm("stove", 7, "AL7")
+        self.database.create_command("setpoint", {"temperature": 21})
+
+        deleted = self.database.downsample_measurements_before(
+            date(2026, 12, 23), ZoneInfo("Europe/Paris")
+        )
+
+        self.assertEqual(deleted, 3)
+        wal_path = Path(str(self.database.path) + "-wal")
+        self.assertTrue(not wal_path.exists() or wal_path.stat().st_size == 0)
+        measurements = self.database.list_measurements()
+        remaining = {item["captured_at"]: item for item in measurements}
+        self.assertEqual(
+            set(remaining),
+            {
+                "2026-12-21T23:59:00+00:00",
+                "2026-12-22T00:04:00+00:00",
+                "2026-12-22T00:09:00+00:00",
+                "2026-12-22T00:10:00+00:00",
+                "2026-12-22T23:30:00+00:00",
+                "2026-12-22T23:31:00+00:00",
+            },
+        )
+        self.assertEqual(remaining["2026-12-21T23:59:00+00:00"]["ambient_temperature"], 1.0)
+        self.assertEqual(remaining["2026-12-22T00:04:00+00:00"]["ambient_temperature"], 3.0)
+        self.assertEqual(remaining["2026-12-22T00:09:00+00:00"]["ambient_temperature"], 5.0)
+        self.assertEqual(len(self.database.list_alarms()), 1)
+        self.assertEqual(len(self.database.list_commands()), 1)
+        second = self.database.downsample_measurements_before(
+            date(2026, 12, 23), ZoneInfo("Europe/Paris")
+        )
+        self.assertEqual(second, 0)
 
     def test_alarm_is_deduplicated_then_cleared(self) -> None:
         first = self.database.raise_alarm("stove", 7, "AL7")

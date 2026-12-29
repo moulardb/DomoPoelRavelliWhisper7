@@ -3,9 +3,12 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, time as datetime_time, timezone
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
+
+from .history import RETENTION_BUCKET_MINUTES
 
 
 def utc_now() -> str:
@@ -41,6 +44,10 @@ class Database:
 
     def _initialize_once(self) -> None:
         with self._connect() as connection:
+            auto_vacuum = connection.execute("PRAGMA auto_vacuum").fetchone()[0]
+            if auto_vacuum != 1:
+                connection.execute("PRAGMA auto_vacuum = FULL")
+                connection.execute("VACUUM")
             connection.execute("PRAGMA journal_mode = WAL")
             connection.executescript(
                 """
@@ -149,6 +156,74 @@ class Database:
                 (self._limit(limit),),
             ).fetchall()
             return [self._measurement(row) for row in rows]
+
+    def list_history(self, start: str, end: str) -> list[dict[str, Any]]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT id, captured_at, status_code, status, ambient_temperature,
+                    setpoint, power, alarm_code, alarm_text, flame
+                FROM measurements
+                WHERE captured_at >= ? AND captured_at < ?
+                ORDER BY id DESC
+                """,
+                (start, end),
+            ).fetchall()
+            return [dict(row) for row in rows]
+
+    def downsample_measurements_before(self, day: date, tz: ZoneInfo) -> int:
+        start = (
+            datetime.combine(day, datetime_time.min, tzinfo=tz)
+            .astimezone(timezone.utc)
+            .isoformat()
+        )
+        with self._connect() as connection:
+            connection.execute(
+                "CREATE TEMP TABLE retention_keep (bucket TEXT PRIMARY KEY, id INTEGER NOT NULL)"
+            )
+            rows = connection.execute(
+                "SELECT id, captured_at FROM measurements WHERE captured_at < ? ORDER BY id",
+                (start,),
+            )
+            while True:
+                batch = rows.fetchmany(1000)
+                if not batch:
+                    break
+                for row in batch:
+                    captured = datetime.fromisoformat(row["captured_at"])
+                    if captured.tzinfo is None:
+                        captured = captured.replace(tzinfo=timezone.utc)
+                    local = captured.astimezone(tz)
+                    minute = local.hour * 60 + local.minute
+                    bucket_minute = (
+                        minute // RETENTION_BUCKET_MINUTES
+                    ) * RETENTION_BUCKET_MINUTES
+                    bucket = (
+                        f"{local.date().isoformat()}T{bucket_minute // 60:02d}:"
+                        f"{bucket_minute % 60:02d}"
+                    )
+                    connection.execute(
+                        """
+                        INSERT INTO retention_keep (bucket, id) VALUES (?, ?)
+                        ON CONFLICT(bucket) DO UPDATE SET id = excluded.id
+                        """,
+                        (bucket, row["id"]),
+                    )
+            cursor = connection.execute(
+                """
+                DELETE FROM measurements
+                WHERE captured_at < ?
+                    AND id NOT IN (SELECT id FROM retention_keep)
+                """,
+                (start,),
+            )
+            deleted = cursor.rowcount
+            connection.execute("DROP TABLE retention_keep")
+        with self._connect() as connection:
+            checkpoint = connection.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+            if checkpoint and checkpoint[0] != 0:
+                raise sqlite3.OperationalError("WAL checkpoint busy")
+        return deleted
 
     @staticmethod
     def _measurement(row: sqlite3.Row) -> dict[str, Any]:

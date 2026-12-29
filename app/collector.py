@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any, Callable
 
 from .config import Config, SETPOINT_MAX, SETPOINT_MIN
@@ -29,6 +29,7 @@ class Collector:
         self._now = now or (lambda: datetime.now(timezone.utc))
         self._stop = threading.Event()
         self._recovered = False
+        self._retention_done_on: date | None = None
 
     def poll_once(self) -> dict[str, Any] | None:
         self._recover_interrupted_commands()
@@ -60,7 +61,23 @@ class Collector:
         self.process_commands()
         if self.config.allow_writes and self.config.scheduler_enabled:
             self.apply_schedule()
+        self._downsample_history()
         return record
+
+    def _downsample_history(self) -> None:
+        current_day = self._now().astimezone(self.config.timezone).date()
+        if self._retention_done_on == current_day:
+            return
+        try:
+            deleted = self.database.downsample_measurements_before(
+                current_day, self.config.timezone
+            )
+        except Exception as error:
+            logging.error("history retention failed: %s", type(error).__name__)
+            return
+        self._retention_done_on = current_day
+        if deleted:
+            logging.info("history retention removed %d old measurements", deleted)
 
     def run_forever(self) -> None:
         while not self._stop.is_set():

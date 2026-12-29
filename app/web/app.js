@@ -10,6 +10,12 @@ const shortDayNames = {
   6: "Sam",
   7: "Dim",
 };
+const periodNames = {
+  day: "Journée",
+  week: "Semaine",
+  month: "Mois",
+  year: "Année",
+};
 const stateNames = {
   off: "Arrêté",
   waiting_start: "Attente de démarrage",
@@ -26,6 +32,7 @@ const errorNames = {
   unauthorized: "Authentification refusée. Rechargez la page pour vous reconnecter.",
   cross_origin_write_refused: "Écriture refusée : la requête ne vient pas de cette interface.",
   "content type must be application/json": "Le format de la requête est invalide.",
+  "period must be day, week, month or year": "Période invalide.",
   "time must use HH:MM": "Les horaires doivent être au format HH:MM.",
   "end must be later than start": "L’heure de fin doit être postérieure à l’heure de début.",
   "weekdays must be a non-empty list": "Sélectionnez au moins un jour.",
@@ -40,6 +47,7 @@ let activeTab = "dashboard";
 let refreshInProgress = false;
 let historyInProgress = false;
 let historyMeasurements = [];
+let historyPeriod = "day";
 let historyResizeFrame = null;
 let setpointTarget = null;
 let setpointDirty = false;
@@ -633,15 +641,16 @@ function renderHistory() {
   });
   const canvas = byId("history-chart");
   const empty = byId("history-empty");
+  const periodName = periodNames[historyPeriod] || historyPeriod;
   if (points.length === 0) {
     canvas.hidden = true;
     empty.hidden = false;
-    byId("history-summary").textContent = "Aucune mesure à afficher.";
+    byId("history-summary").textContent = `${periodName} · aucune mesure sur cette période.`;
     return;
   }
   canvas.hidden = false;
   empty.hidden = true;
-  const summary = `${points.length} mesures · du ${formatDate(points[0].captured_at)} au ${formatDate(points[points.length - 1].captured_at)}`;
+  const summary = `${periodName} · ${points.length} mesures · du ${formatDate(points[0].captured_at)} au ${formatDate(points[points.length - 1].captured_at)}`;
   byId("history-summary").textContent = summary;
   canvas.setAttribute("aria-label", `Graphique des températures. ${summary}`);
   drawHistoryChart(points);
@@ -653,19 +662,33 @@ async function loadHistory() {
   }
   historyInProgress = true;
   const button = byId("refresh-history");
+  const selector = byId("history-period");
   const error = byId("history-error");
+  const period = selector.value;
+  const periodName = periodNames[period] || period;
+  const periodChanged = period !== historyPeriod;
+  historyPeriod = period;
   button.disabled = true;
+  selector.disabled = true;
   error.hidden = true;
+  if (periodChanged) {
+    historyMeasurements = [];
+    byId("history-chart").hidden = true;
+    byId("history-empty").hidden = true;
+  }
+  byId("history-summary").textContent = `${periodName} · chargement…`;
   try {
-    const limit = byId("history-limit").value;
-    const payload = await api(`/api/v1/measurements?limit=${encodeURIComponent(limit)}`);
+    const payload = await api(`/api/v1/measurements?period=${encodeURIComponent(period)}`);
     historyMeasurements = payload.measurements.slice().reverse();
+    historyPeriod = payload.period;
     renderHistory();
   } catch (requestError) {
     error.textContent = requestError.message;
     error.hidden = false;
+    byId("history-summary").textContent = `${periodName} · chargement impossible.`;
   } finally {
     button.disabled = false;
+    selector.disabled = false;
     historyInProgress = false;
   }
 }
@@ -707,7 +730,7 @@ for (const [index, tab] of tabs.entries()) {
 
 byId("refresh").addEventListener("click", refreshDashboard);
 byId("refresh-history").addEventListener("click", loadHistory);
-byId("history-limit").addEventListener("change", loadHistory);
+byId("history-period").addEventListener("change", loadHistory);
 byId("schedule-form").addEventListener("submit", createSchedule);
 byId("schedule-list").addEventListener("click", deleteSchedule);
 byId("setpoint-minus").addEventListener("click", () => changeSetpoint(-1));

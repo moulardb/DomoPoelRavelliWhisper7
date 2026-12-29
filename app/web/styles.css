@@ -567,7 +567,7 @@ select:focus-visible {
   margin-bottom: 1rem;
 }
 
-.history-limit {
+.history-period {
   display: flex;
   flex-direction: column;
   gap: 0.35rem;
@@ -576,7 +576,7 @@ select:focus-visible {
   font-weight: 700;
 }
 
-.history-limit select {
+.history-period select {
   min-height: 2.75rem;
   border: 1px solid #b8c3ca;
   border-radius: 0.55rem;

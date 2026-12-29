@@ -3,8 +3,9 @@ from __future__ import annotations
 import copy
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 from app.collector import Collector
 from app.db import Database
@@ -35,6 +36,32 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(latest["ambient_temperature"], 18.0)
         self.assertEqual(latest["setpoint"], 21)
         self.assertEqual(self.client.writes, [])
+
+    def test_history_retention_runs_once_per_local_day(self) -> None:
+        collector = self.collector()
+        with patch.object(
+            self.database, "downsample_measurements_before", return_value=0
+        ) as retention:
+            collector.poll_once()
+            collector.poll_once()
+            self.assertEqual(retention.call_count, 1)
+            self.now += timedelta(days=1)
+            collector.poll_once()
+            self.assertEqual(retention.call_count, 2)
+
+    def test_history_retention_failure_is_retried_without_stopping_collection(self) -> None:
+        collector = self.collector()
+        with patch.object(
+            self.database,
+            "downsample_measurements_before",
+            side_effect=[Exception("locked"), 0],
+        ) as retention:
+            with self.assertLogs(level="ERROR"):
+                first = collector.poll_once()
+            second = collector.poll_once()
+        self.assertIsNotNone(first)
+        self.assertIsNotNone(second)
+        self.assertEqual(retention.call_count, 2)
 
     def test_stove_alarm_is_deduplicated_and_cleared(self) -> None:
         collector = self.collector()

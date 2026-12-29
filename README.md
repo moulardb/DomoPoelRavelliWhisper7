@@ -86,7 +86,8 @@ Les POST `/api/v1` exigent `Content-Type: application/json`. Les écritures Basi
 | Méthode | Route | Rôle |
 |---|---|---|
 | `GET` | `/api/v1/state` | Dernière mesure |
-| `GET` | `/api/v1/measurements?limit=100` | Historique |
+| `GET` | `/api/v1/measurements?limit=100` | Dernières mesures, format historique compatible |
+| `GET` | `/api/v1/measurements?period=day` | Mesures de la période `day`, `week`, `month` ou `year`, sans `raw_json` |
 | `GET` | `/api/v1/alarms?active=true` | Alarmes actives ou historique |
 | `GET` | `/api/v1/commands?limit=100` | Commandes et leur résultat |
 | `POST` | `/api/v1/setpoint` | Dépose une consigne |
@@ -94,6 +95,8 @@ Les POST `/api/v1` exigent `Content-Type: application/json`. Les écritures Basi
 | `POST` | `/api/v1/schedules` | Crée un programme |
 | `DELETE` | `/api/v1/schedules/ID` | Supprime un programme |
 | `GET` | `/api/v1/config` | Bornes et état des sécurités |
+
+Avec `period`, la borne `start` est incluse et `end` exclue, toutes les mesures de la période sont retournées et `limit` est ignoré. Sans `period`, le comportement historique par `limit` est conservé.
 
 Exemple de consigne, uniquement si `ALLOW_WRITES=true` :
 
@@ -111,13 +114,28 @@ La réponse `202` signifie que la commande est en attente, pas que le poêle l�
 
 La page `/` affiche un état global (`OK` si la mesure et les alarmes sont accessibles et qu’aucune alarme n’est active, `KO` sinon), la température ambiante, la consigne, la dernière mesure et les alarmes actives. Une flamme indique le fonctionnement du poêle ; une icône d’alarme la remplace et reste prioritaire lorsqu’une alarme est active. Elle s’actualise toutes les 30 secondes.
 
-L’onglet **Historique** trace la température ambiante et la consigne sur 100, 500 ou 1000 mesures. L’onglet **Planifications** permet de créer, consulter et supprimer des plages de consigne.
+L’onglet **Historique** trace la température ambiante et la consigne avec un filtre calendaire : **journée par défaut**, semaine ISO, mois ou année, dans le fuseau `TZ`. L’onglet **Planifications** permet de créer, consulter et supprimer des plages de consigne.
 
 Lorsque `ALLOW_WRITES=true`, les boutons `+` et `−` préparent une nouvelle consigne. Une confirmation devient disponible après 3 secondes, puis l’interface suit la commande dans `/api/v1/commands` : une réponse `202` est seulement une demande en attente, un envoi n’est annoncé qu’au statut `sending` et une application qu’au statut `applied`. Les commandes restent désactivées en cas d’alarme ou de mesure invalide, en plus des sécurités du collecteur.
 
 L’utilisateur est toujours `admin` ; le mot de passe est lu depuis `WEB_PASSWORD`. Le bouton **Déconnexion** change le realm Basic pour demander une nouvelle authentification et affiche `/logged-out`. Selon le navigateur, fermer l’onglet reste nécessaire pour effacer les identifiants Basic mis en cache. L’interface utilise uniquement des fichiers locaux, sans CDN ni dépendance JavaScript, et adapte son affichage aux écrans mobiles.
 
 Basic ne chiffre pas les identifiants : utiliser l’interface uniquement en local ou dans un tunnel privé chiffré comme Tailscale. Ne pas ouvrir de redirection de port sur la box. Le détail de l’audit et les risques résiduels sont documentés dans [docs/security-audit.md](docs/security-audit.md).
+
+## Rétention de l’historique
+
+**Sauvegarder le volume `domopoel-data` avant la première consolidation** : les anciens points non conservés sont supprimés définitivement.
+
+Après une collecte réussie, le collecteur exécute au maximum une consolidation par jour local :
+
+- le **jour courant conserve toutes les mesures** ;
+- pour chaque jour terminé, seule la **dernière mesure de chaque tranche de 5 minutes** est conservée, dans le fuseau `TZ` ;
+- les alarmes, commandes et planifications ne sont pas purgées ;
+- avec une collecte toutes les 30 secondes, les jours terminés utilisent environ **10 fois moins de points**.
+
+Il s’agit du dernier point de la tranche, pas d’une moyenne : de brèves variations peuvent donc disparaître des mesures anciennes, tandis que les événements d’alarme restent dans leur table dédiée. Le mode `api` seul ne consolide rien ; le service `collector` doit tourner.
+
+SQLite utilise `auto_vacuum=FULL` et un `wal_checkpoint(TRUNCATE)` après chaque consolidation pour compacter le fichier et vider le WAL. Une base existante est migrée une fois au démarrage : cette opération peut prendre du temps, verrouiller brièvement la base et nécessite de l’espace libre temporaire. Les démarrages suivants ne répètent pas cette migration.
 
 ## Plan de chauffage
 
