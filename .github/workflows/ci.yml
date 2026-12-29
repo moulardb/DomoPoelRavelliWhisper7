@@ -34,6 +34,8 @@ jobs:
             --name domopoel-smoke \
             -p 127.0.0.1:18080:8080 \
             -e API_TOKEN=smoke-test \
+            -e API_HOST=0.0.0.0 \
+            -e API_PORT=8080 \
             -e STOVE_HOST=127.0.0.1 \
             -e DB_PATH=/tmp/domopoel.db \
             -e NTFY_BASE_URL= \
