@@ -82,6 +82,13 @@ class RavelliClientTests(unittest.TestCase):
             },
         )
 
+    def test_unsafe_writes_are_rejected_before_http(self) -> None:
+        for register, value in ((49, 21), (50, 0), (50, 29), (50, 40)):
+            with self.subTest(register=register, value=value):
+                with self.assertRaises(ValueError):
+                    self.client.set_register(register, value)
+        self.assertEqual(self.server.requests, [])
+
     def test_refused_write_raises(self) -> None:
         self.server.responses.append({"payload": {"result": False}})
         with self.assertRaises(ModuleResponseError):

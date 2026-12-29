@@ -60,9 +60,12 @@ jobs:
           test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/)" = "401"
           curl -fsS -u admin:smoke-test http://127.0.0.1:18080/ | grep -q 'DomoPoel'
           curl -fsS -u admin:smoke-test http://127.0.0.1:18080/ | grep -q 'history-chart'
-          curl -fsS -u admin:smoke-test 'http://127.0.0.1:18080/app.js?v=2' | grep -q 'removeAttribute("hidden")'
+          curl -fsS -u admin:smoke-test 'http://127.0.0.1:18080/app.js?v=3' | grep -q 'removeAttribute("hidden")'
           curl -fsS http://127.0.0.1:18080/logged-out | grep -q 'Déconnexion'
           curl -fsS -u admin:smoke-test http://127.0.0.1:18080/api/v1/config | grep -q 'allow_writes'
+          curl -fsS -u admin:smoke-test http://127.0.0.1:18080/api/v1/config | grep -q '"setpoint_max": *28'
+          curl -sS -u admin:smoke-test -H 'Content-Type: application/json' -d '{"temperature":21}' http://127.0.0.1:18080/api/v1/setpoint | grep -q 'cross_origin_write_refused'
+          curl -sS -u admin:smoke-test -H 'Origin: http://127.0.0.1:18080' -H 'Content-Type: application/json' -d '{"temperature":21}' http://127.0.0.1:18080/api/v1/setpoint | grep -q 'writes_disabled'
       - name: Stop smoke container
         if: always()
         run: docker rm -f domopoel-smoke

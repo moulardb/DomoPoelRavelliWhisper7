@@ -29,8 +29,6 @@ def make_config(db_path: Path, **overrides) -> Config:
         "web_password": "test-password",
         "allow_writes": False,
         "scheduler_enabled": False,
-        "setpoint_min": 5,
-        "setpoint_max": 40,
         "ntfy_base_url": None,
         "ntfy_topic": "test-alerts",
         "ntfy_token": None,

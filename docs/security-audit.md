@@ -1,0 +1,66 @@
+# Audit de sécurité — DomoPoel
+
+## Périmètre
+
+Revue du serveur HTTP, de l’interface web, du collecteur, du client Ravelli, de SQLite, des notifications et de la configuration Docker. Aucun essai d’écriture n’a été envoyé à un poêle réel pendant cette revue.
+
+## Corrections apportées
+
+### Plage de consigne
+
+- La configuration autorisait auparavant des consignes jusqu’à 40 °C.
+- La plage logicielle est définie par les constantes Python **`SETPOINT_MIN = 5`** et **`SETPOINT_MAX = 28`** dans `app/config.py`. Elle n’est plus configurable par des variables Docker.
+- L’API refuse toute température hors de cette plage avant de créer une commande.
+- Le collecteur revérifie la plage avant toute écriture, y compris pour une commande ou une ancienne planification déjà présente dans SQLite.
+- Le client Ravelli refuse également tout registre autre que 50 et toute valeur hors de 5..28 °C avant d’émettre une requête HTTP.
+- Le minimum de 5 °C est volontairement plus strict que la demande initiale de bloquer uniquement les valeurs négatives.
+- Les anciennes variables d’environnement `SETPOINT_MIN` et `SETPOINT_MAX` sont ignorées. Elles ne peuvent ni élargir ni réduire la plage définie dans le programme.
+
+### Requêtes navigateur et API
+
+- Les écritures authentifiées en Basic exigent désormais une origine identique à l’interface : `Origin` correspondant à `Host`, ou `Sec-Fetch-Site: same-origin`.
+- Les requêtes `cross-site` et `same-site` sont refusées, y compris avec un token Bearer.
+- Les POST `/api/v1` exigent `Content-Type: application/json`, ce qui bloque les soumissions de formulaires HTML simples.
+- Les erreurs d’origine renvoient `403 cross_origin_write_refused` sans créer de commande.
+
+## Protections existantes confirmées
+
+### Authentification et interface
+
+- Utilisateur Basic imposé à `admin`, mot de passe fourni par `WEB_PASSWORD`.
+- Token Bearer distinct fourni par `API_TOKEN`.
+- Comparaisons de secrets avec `hmac.compare_digest`.
+- Écritures et planificateur désactivés par défaut.
+- `Cache-Control: no-store`, CSP restrictive, `X-Frame-Options: DENY`, `nosniff` et `Referrer-Policy: no-referrer`.
+- Aucune ressource tierce ou CDN dans l’interface.
+- Les valeurs issues de SQLite sont insérées avec `textContent`, pas avec du HTML dynamique.
+- Corps des requêtes limité à 64 Kio et réponses du module limitées à 1 Mio.
+
+### Protection du poêle
+
+- Seul le registre de consigne ambiante **50** est accepté par le client et utilisé par le collecteur.
+- Aucune commande d’allumage ou d’extinction.
+- Relecture de l’état immédiatement avant chaque écriture.
+- Refus si le registre d’alarme est illisible, si une alarme est présente ou si l’état est inconnu.
+- Aucune répétition automatique après un échec ou une interruption.
+- Statut `unknown` lorsqu’une écriture n’a pas été confirmée, avec notification à vérifier physiquement.
+- Hors plage horaire, le planificateur n’envoie aucune commande.
+- Timeouts HTTP et refus des redirections dans le client Ravelli.
+
+### Docker, données et notifications
+
+- Conteneur applicatif non root, système de fichiers en lecture seule, `cap_drop: ALL` et `no-new-privileges`.
+- Publication Compose sur `127.0.0.1` par défaut.
+- Requêtes SQLite paramétrées et mode WAL.
+- `.env` exclu de Git et du contexte Docker.
+- ntfy configuré en `deny-all` par défaut.
+- Journaux limités aux chemins et événements, sans journalisation des en-têtes d’autorisation.
+
+## Risques résiduels et recommandations
+
+- **HTTP Basic ne chiffre pas les identifiants.** Utiliser uniquement un accès local ou un VPN chiffré comme Tailscale. Ne pas exposer le port sur Internet et ne pas ouvrir de redirection sur la box.
+- **Aucune limitation de débit d’authentification n’est implémentée.** Conserver le service sur un réseau de confiance ; si une exposition supplémentaire est inévitable, placer un reverse proxy avec limitation de débit et TLS.
+- **La confirmation de 3 secondes est une protection d’interface, pas une frontière de sécurité.** L’API reste soumise à l’authentification, aux origines, aux bornes et aux contrôles du collecteur.
+- **L’application ne détecte pas indépendamment la fumée, le monoxyde de carbone ou un départ de feu.** Elle ne remplace ni les détecteurs, ni la ventilation, ni l’entretien, ni les sécurités constructeurs.
+- Ne jamais allumer ou modifier un poêle à distance sans vérifier physiquement la pièce, le conduit, le réservoir de granulés et l’installation. Garder `ALLOW_WRITES=false` pendant les tests et n’active `SCHEDULER_ENABLED` qu’après validation manuelle.
+- Les images de base et les actions CI utilisent des tags plutôt que des empreintes immuables. Pour un durcissement supply-chain supplémentaire, épingler leurs digests et analyser régulièrement les images.

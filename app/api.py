@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from .config import Config
+from .config import Config, SETPOINT_MAX, SETPOINT_MIN
 from .db import Database
 
 
@@ -106,8 +106,8 @@ def create_server(config: Config, database: Database, host: str | None = None, p
                         {
                             "allow_writes": config.allow_writes,
                             "scheduler_enabled": config.scheduler_enabled,
-                            "setpoint_min": config.setpoint_min,
-                            "setpoint_max": config.setpoint_max,
+                            "setpoint_min": SETPOINT_MIN,
+                            "setpoint_max": SETPOINT_MAX,
                             "timezone": str(config.timezone),
                         },
                     )
@@ -122,10 +122,16 @@ def create_server(config: Config, database: Database, host: str | None = None, p
                 if not self._basic_authorized():
                     self._unauthorized()
                     return
+                if not self._write_origin_allowed():
+                    self._send(403, {"error": "cross_origin_write_refused"})
+                    return
                 self._logout()
                 return
             if not self._authorized():
                 self._unauthorized()
+                return
+            if not self._write_origin_allowed():
+                self._send(403, {"error": "cross_origin_write_refused"})
                 return
             try:
                 payload = self._json_body()
@@ -143,6 +149,9 @@ def create_server(config: Config, database: Database, host: str | None = None, p
             if not self._authorized():
                 self._unauthorized()
                 return
+            if not self._write_origin_allowed():
+                self._send(403, {"error": "cross_origin_write_refused"})
+                return
             match = re.fullmatch(r"/api/v1/schedules/(\d+)", parsed.path)
             if not match:
                 self._send(404, {"error": "not_found"})
@@ -156,8 +165,8 @@ def create_server(config: Config, database: Database, host: str | None = None, p
             temperature = payload.get("temperature")
             if type(temperature) is not int:
                 raise ValueError("temperature must be an integer")
-            if not config.setpoint_min <= temperature <= config.setpoint_max:
-                raise ValueError("temperature is outside configured bounds")
+            if not SETPOINT_MIN <= temperature <= SETPOINT_MAX:
+                raise ValueError("temperature is outside allowed bounds")
             if not config.allow_writes:
                 self._send(403, {"error": "writes_disabled"})
                 return
@@ -181,8 +190,8 @@ def create_server(config: Config, database: Database, host: str | None = None, p
             if end <= start:
                 raise ValueError("end must be later than start")
             temperature = payload.get("temperature")
-            if type(temperature) is not int or not config.setpoint_min <= temperature <= config.setpoint_max:
-                raise ValueError("temperature is outside configured bounds")
+            if type(temperature) is not int or not SETPOINT_MIN <= temperature <= SETPOINT_MAX:
+                raise ValueError("temperature is outside allowed bounds")
             priority = payload.get("priority", 0)
             if type(priority) is not int or not -100 <= priority <= 100:
                 raise ValueError("priority must be an integer within -100..100")
@@ -197,6 +206,9 @@ def create_server(config: Config, database: Database, host: str | None = None, p
             self._send(201, {"id": schedule_id})
 
         def _json_body(self) -> dict[str, Any]:
+            content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+            if content_type != "application/json":
+                raise ValueError("content type must be application/json")
             try:
                 length = int(self.headers.get("Content-Length", "0"))
             except ValueError:
@@ -220,6 +232,29 @@ def create_server(config: Config, database: Database, host: str | None = None, p
             if not 1 <= value <= 1000:
                 raise ValueError("limit must be within 1..1000")
             return value
+
+        def _write_origin_allowed(self) -> bool:
+            fetch_site = self.headers.get("Sec-Fetch-Site", "").lower()
+            if fetch_site in {"cross-site", "same-site"}:
+                return False
+            origin = self.headers.get("Origin")
+            if origin is not None:
+                if not origin or "," in origin:
+                    return False
+                try:
+                    parsed = urlsplit(origin)
+                except ValueError:
+                    return False
+                host = self.headers.get("Host", "")
+                return (
+                    parsed.scheme in {"http", "https"}
+                    and parsed.netloc.lower() == host.lower()
+                    and not parsed.path
+                    and not parsed.query
+                    and not parsed.fragment
+                )
+            scheme = self.headers.get("Authorization", "").partition(" ")[0].lower()
+            return scheme != "basic" or fetch_site == "same-origin"
 
         def _authorized(self) -> bool:
             provided = self.headers.get("Authorization", "").encode("utf-8")

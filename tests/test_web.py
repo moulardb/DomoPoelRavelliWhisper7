@@ -53,6 +53,13 @@ class WebTests(unittest.TestCase):
         self.assertRegex(self.html, r'<script defer src="/app\.js\?v=[^"]+"></script>')
         self.assertRegex(self.html, r'<link rel="stylesheet" href="/styles\.css\?v=[^"]+">')
 
+    def test_temperature_input_uses_safety_bounds(self) -> None:
+        match = re.search(r'<input name="temperature"[^>]*>', self.html)
+        self.assertIsNotNone(match)
+        self.assertIn('min="5"', match.group(0))
+        self.assertIn('max="28"', match.group(0))
+        self.assertIn("currentConfig.setpoint_max : 28", self.javascript)
+
     def test_live_setpoint_controls_are_disabled_by_default(self) -> None:
         for element_id in ("setpoint-minus", "setpoint-plus", "setpoint-review", "setpoint-confirm"):
             with self.subTest(element_id=element_id):
