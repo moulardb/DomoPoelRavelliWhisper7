@@ -2,12 +2,12 @@
 
 Domotisation locale d’un poêle à granulés Ravelli Whisper 7 avec module Smart Wi‑Fi/WiNET **model 8 — KTR-AIR BLDC**, firmware 0.51.
 
-Le projet fournit un collecteur Docker, une base SQLite, une API authentifiée, des plages de chauffage et des alertes Android via ntfy. **Le pilotage est désactivé par défaut.**
+Le projet fournit un collecteur Docker, une base SQLite, une API authentifiée, une interface web responsive, des plages de chauffage et des alertes Android via ntfy. **Le pilotage est désactivé par défaut.**
 
 ## Architecture
 
 - `collector` : interroge le module toutes les 30 secondes, enregistre les mesures et détecte les alarmes.
-- `api` : expose l’état, l’historique, les alarmes, les commandes et les programmes.
+- `api` : expose l’interface web, l’état, l’historique, les alarmes, les commandes et les programmes.
 - `ntfy` : serveur de notifications privé pour l’application Android.
 - SQLite en mode WAL, partagé par `collector` et `api` sur le volume `domopoel-data`.
 
@@ -17,13 +17,13 @@ Le collecteur est le seul composant qui communique avec le poêle. L’API dépo
 
 ```bash
 cp .env.example .env
-python3 -c 'import secrets; print(secrets.token_urlsafe(32))'
+python3 -c 'import secrets; print("API_TOKEN=" + secrets.token_urlsafe(32)); print("WEB_PASSWORD=" + secrets.token_urlsafe(32))'
 ```
 
 Dans `.env`, renseigner :
 
 - `STOVE_HOST` avec l’adresse IP du module ;
-- `API_TOKEN` avec le token généré ;
+- `API_TOKEN` et `WEB_PASSWORD` avec les deux secrets générés ;
 - `NTFY_TOPIC` avec un nom de topic long et non devinable.
 
 Puis :
@@ -33,7 +33,9 @@ docker compose up -d --build
 docker compose ps
 ```
 
-L’API et ntfy sont publiés sur `127.0.0.1` par défaut. Ne pas les exposer directement sur Internet.
+Ouvrir `http://127.0.0.1:8080/` avec l’utilisateur `admin` et le mot de passe `WEB_PASSWORD`.
+
+L’API, l’interface web et ntfy sont publiés sur `127.0.0.1` par défaut. Ne pas les exposer directement sur Internet.
 
 Vérifier la collecte :
 
@@ -60,6 +62,7 @@ python3 -m app
 | `POLL_INTERVAL` | `30` | Intervalle de collecte en secondes |
 | `REQUEST_TIMEOUT` | `5` | Timeout HTTP en secondes |
 | `API_TOKEN` | obligatoire | Token Bearer de l’API |
+| `WEB_PASSWORD` | obligatoire | Mot de passe Basic de l’interface web, utilisateur `admin` |
 | `ALLOW_WRITES` | `false` | Autorise les écritures de consigne |
 | `SCHEDULER_ENABLED` | `false` | Active l’application des plages horaires |
 | `SETPOINT_MIN` / `SETPOINT_MAX` | `5` / `40` | Bornes acceptées, dans la limite constructeur 5..40 °C |
@@ -69,11 +72,13 @@ python3 -m app
 
 ## API
 
-Toutes les routes sauf `/api/v1/health` exigent :
+Toutes les routes API sauf `/api/v1/health` acceptent au choix le token Bearer existant ou l’authentification Basic (`admin` / `WEB_PASSWORD`) :
 
 ```text
 Authorization: Bearer VOTRE_TOKEN
 ```
+
+L’interface `/` et ses ressources statiques exigent exclusivement l’authentification Basic.
 
 | Méthode | Route | Rôle |
 |---|---|---|
@@ -98,6 +103,14 @@ curl -sS -X POST \
 ```
 
 La réponse `202` signifie que la commande est en attente, pas que le poêle l’a déjà appliquée. Consulter `/api/v1/commands` pour connaître le résultat.
+
+## Interface web
+
+La page `/` affiche un état global (`OK` si la mesure et les alarmes sont accessibles et qu’aucune alarme n’est active, `KO` sinon), la température ambiante, la consigne, la dernière mesure et les alarmes actives. Elle s’actualise toutes les 30 secondes. L’onglet **Planifications** permet de créer, consulter et supprimer des plages de consigne.
+
+L’utilisateur est toujours `admin` ; le mot de passe est lu depuis `WEB_PASSWORD`. L’interface utilise uniquement des fichiers locaux, sans CDN ni dépendance JavaScript, et adapte son affichage aux écrans mobiles.
+
+Basic ne chiffre pas les identifiants : utiliser l’interface uniquement en local ou dans un tunnel privé chiffré comme Tailscale. Ne pas ouvrir de redirection de port sur la box.
 
 ## Plan de chauffage
 
@@ -207,7 +220,6 @@ Les tests utilisent les réponses anonymisées du module et un faux serveur HTTP
 ## Limites du MVP
 
 - compatible uniquement avec `model 8` ;
-- pas d’interface web ;
 - pas de rétention automatique des mesures ;
 - pas d’écriture des six programmes internes du module ;
 - registres non documentés ignorés ;

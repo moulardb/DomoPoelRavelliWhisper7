@@ -28,6 +28,7 @@ class Config:
     api_host: str
     api_port: int
     api_token: str
+    web_password: str
     allow_writes: bool
     scheduler_enabled: bool
     setpoint_min: int
@@ -57,8 +58,11 @@ class Config:
         if not 5 <= setpoint_min <= setpoint_max <= 40:
             raise ValueError("setpoint bounds must be within 5..40")
         api_token = os.getenv("API_TOKEN", "")
+        web_password = os.getenv("WEB_PASSWORD", "")
         if mode in {"api", "both"} and not api_token:
             raise ValueError("API_TOKEN is required in api or both mode")
+        if mode in {"api", "both"} and not web_password:
+            raise ValueError("WEB_PASSWORD is required in api or both mode")
         ntfy_base_url = os.getenv("NTFY_BASE_URL", "").strip() or None
         ntfy_token = os.getenv("NTFY_TOKEN", "").strip() or None
         return cls(
@@ -70,6 +74,7 @@ class Config:
             api_host=os.getenv("API_HOST", "127.0.0.1"),
             api_port=api_port,
             api_token=api_token,
+            web_password=web_password,
             allow_writes=_boolean("ALLOW_WRITES"),
             scheduler_enabled=_boolean("SCHEDULER_ENABLED"),
             setpoint_min=setpoint_min,

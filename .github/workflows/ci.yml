@@ -34,6 +34,7 @@ jobs:
             --name domopoel-smoke \
             -p 127.0.0.1:18080:8080 \
             -e API_TOKEN=smoke-test \
+            -e WEB_PASSWORD=smoke-test \
             -e API_HOST=0.0.0.0 \
             -e API_PORT=8080 \
             -e STOVE_HOST=127.0.0.1 \
@@ -54,6 +55,11 @@ jobs:
           cat /tmp/domopoel-smoke.log
           test "$ready" = true
           ! grep -q 'Traceback' /tmp/domopoel-smoke.log
+      - name: Check web interface authentication
+        run: |
+          test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/)" = "401"
+          curl -fsS -u admin:smoke-test http://127.0.0.1:18080/ | grep -q 'DomoPoel'
+          curl -fsS -u admin:smoke-test http://127.0.0.1:18080/api/v1/config | grep -q 'allow_writes'
       - name: Stop smoke container
         if: always()
         run: docker rm -f domopoel-smoke

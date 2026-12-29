@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 import tempfile
 import threading
@@ -51,6 +52,20 @@ class ApiTests(unittest.TestCase):
             raw = error.read()
             return error.code, json.loads(raw) if raw else None
 
+    def raw_request(self, path: str, authorization: str | None = None):
+        headers = {"Authorization": authorization} if authorization else {}
+        request = Request(self.base + path, headers=headers)
+        try:
+            with urlopen(request, timeout=2) as response:
+                return response.status, response.headers, response.read()
+        except HTTPError as error:
+            return error.code, error.headers, error.read()
+
+    @staticmethod
+    def basic(username: str, password: str) -> str:
+        credentials = base64.b64encode(f"{username}:{password}".encode("utf-8")).decode("ascii")
+        return f"Basic {credentials}"
+
     def test_health_is_public_and_other_routes_require_auth(self) -> None:
         self.start()
         self.assertEqual(self.request("GET", "/api/v1/health", token=None), (200, {"status": "ok"}))
@@ -58,6 +73,46 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(status, 401)
         status, _ = self.request("GET", "/api/v1/state")
         self.assertEqual(status, 404)
+
+    def test_web_page_and_assets_require_admin_basic_auth(self) -> None:
+        self.start()
+        status, headers, _ = self.raw_request("/")
+        self.assertEqual(status, 401)
+        self.assertIn("Basic", headers.get("WWW-Authenticate", ""))
+        for authorization in (
+            self.basic("admin", "wrong-password"),
+            self.basic("other", "test-password"),
+            "Basic invalid-base64",
+        ):
+            with self.subTest(authorization=authorization):
+                status, _, _ = self.raw_request("/", authorization)
+                self.assertEqual(status, 401)
+
+        authorization = self.basic("admin", "test-password")
+        status, headers, body = self.raw_request("/", authorization)
+        self.assertEqual(status, 200)
+        self.assertTrue(headers.get_content_type() == "text/html")
+        self.assertIn(b'<html lang="fr">', body)
+        self.assertEqual(headers.get("X-Content-Type-Options"), "nosniff")
+        self.assertIn("default-src 'self'", headers.get("Content-Security-Policy", ""))
+        for path, marker in (
+            ("/styles.css", b".header"),
+            ("/app.js", b"refreshDashboard"),
+        ):
+            with self.subTest(path=path):
+                status, _, body = self.raw_request(path, authorization)
+                self.assertEqual(status, 200)
+                self.assertIn(marker, body)
+
+    def test_basic_auth_is_accepted_by_api_and_web_rejects_bearer(self) -> None:
+        self.start()
+        status, _, body = self.raw_request(
+            "/api/v1/config", self.basic("admin", "test-password")
+        )
+        self.assertEqual(status, 200)
+        self.assertIn("setpoint_min", json.loads(body))
+        status, _, _ = self.raw_request("/", "Bearer test-token")
+        self.assertEqual(status, 401)
 
     def test_setpoint_is_rejected_when_writes_are_disabled(self) -> None:
         self.start(allow_writes=False)
