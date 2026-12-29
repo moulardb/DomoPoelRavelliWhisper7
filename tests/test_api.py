@@ -122,6 +122,8 @@ class ApiTests(unittest.TestCase):
         for marker in (
             b'id="status-icon"',
             b'id="history-chart"',
+            b'id="tab-pellets"',
+            b'id="pellet-usage-body"',
             b'id="setpoint-plus"',
             b'id="setpoint-dialog"',
             b'id="logout"',
@@ -130,8 +132,8 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(headers.get("X-Content-Type-Options"), "nosniff")
         self.assertIn("default-src 'self'", headers.get("Content-Security-Policy", ""))
         for path, marker in (
-            ("/styles.css?v=4", b".header"),
-            ("/app.js?v=4", b"refreshDashboard"),
+            ("/styles.css?v=5", b".header"),
+            ("/app.js?v=5", b"refreshDashboard"),
         ):
             with self.subTest(path=path):
                 status, _, body = self.raw_request(path, authorization)
@@ -327,6 +329,52 @@ class ApiTests(unittest.TestCase):
             status, payload = self.request("GET", "/api/v1/measurements?period=all")
             self.assertEqual(status, 400)
             self.assertEqual(payload["error"], "period must be day, week, month or year")
+
+    def test_pellet_usage_is_returned_by_month_and_season(self) -> None:
+        self.start()
+        state = StoveState.from_payload(fixture("model8_category2.json"))
+        system = fixture("model8_status.json")
+        samples = [
+            ("2026-09-01T00:00:00+00:00", "working", 5, 1),
+            ("2026-09-01T00:05:00+00:00", "working", 5, 1),
+            ("2026-09-01T00:10:00+00:00", "off", 0, None),
+            ("2026-10-01T00:00:00+00:00", "working", 5, 5),
+            ("2026-10-01T00:05:00+00:00", "off", 0, None),
+        ]
+        for captured_at, status_value, status_code, power in samples:
+            record = measurement_record(state, system, captured_at)
+            record["status"] = status_value
+            record["status_code"] = status_code
+            record["power"] = power
+            self.database.insert_measurement(record)
+
+        status, payload = self.request("GET", "/api/v1/pellet-usage?season=2026")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["season"], 2026)
+        self.assertEqual(payload["season_label"], "2026-2027")
+        self.assertEqual(payload["available_seasons"], [2026])
+        self.assertEqual(payload["sack_kg"], 15.0)
+        self.assertEqual(len(payload["months"]), 12)
+        september = payload["months"][0]
+        october = payload["months"][1]
+        self.assertEqual(september["operating_seconds"], 600)
+        self.assertEqual(october["operating_seconds"], 300)
+        self.assertEqual(payload["total"]["operating_seconds"], 900)
+        self.assertAlmostEqual(payload["total"]["estimated_kg"], 0.2808, places=4)
+        self.assertAlmostEqual(payload["total"]["theoretical_sacks"], 0.0187, places=4)
+        self.assertNotIn("raw_json", september)
+
+        with patch("app.pellets.datetime", FixedDateTime):
+            status, default_payload = self.request("GET", "/api/v1/pellet-usage")
+        self.assertEqual(status, 200)
+        self.assertEqual(default_payload["season"], 2026)
+        for path, error in (
+            ("/api/v1/pellet-usage?season=abc", "season must be an integer"),
+            ("/api/v1/pellet-usage?season=1999", "season must be an integer between 2000 and 2100"),
+        ):
+            status, error_payload = self.request("GET", path)
+            self.assertEqual(status, 400)
+            self.assertEqual(error_payload["error"], error)
 
 
 if __name__ == "__main__":

@@ -171,6 +171,36 @@ class Database:
             ).fetchall()
             return [dict(row) for row in rows]
 
+    def list_pellet_measurements(self, start: str, end: str) -> list[dict[str, Any]]:
+        with self._connect() as connection:
+            previous = connection.execute(
+                """
+                SELECT id, captured_at, status, power, alarm_code, alarm_text
+                FROM measurements
+                WHERE captured_at < ?
+                ORDER BY captured_at DESC, id DESC
+                LIMIT 1
+                """,
+                (start,),
+            ).fetchone()
+            rows = connection.execute(
+                """
+                SELECT id, captured_at, status, power, alarm_code, alarm_text
+                FROM measurements
+                WHERE captured_at >= ? AND captured_at < ?
+                ORDER BY captured_at, id
+                """,
+                (start, end),
+            ).fetchall()
+            return [dict(row) for row in ([previous] if previous else []) + rows]
+
+    def pellet_measurement_range(self) -> tuple[str | None, str | None]:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT MIN(captured_at), MAX(captured_at) FROM measurements"
+            ).fetchone()
+            return row[0], row[1]
+
     def downsample_measurements_before(self, day: date, tz: ZoneInfo) -> int:
         start = (
             datetime.combine(day, datetime_time.min, tzinfo=tz)

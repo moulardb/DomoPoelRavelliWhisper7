@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#17242d">
   <title>DomoPoel — Poêle Ravelli</title>
-  <link rel="stylesheet" href="/styles.css?v=4">
-  <script defer src="/app.js?v=4"></script>
+  <link rel="stylesheet" href="/styles.css?v=5">
+  <script defer src="/app.js?v=5"></script>
 </head>
 <body>
   <svg class="svg-sprite" aria-hidden="true">
@@ -42,6 +42,7 @@
   <nav class="container tabs" aria-label="Navigation principale" role="tablist">
     <button id="tab-dashboard" class="tab" type="button" role="tab" aria-selected="true" aria-controls="dashboard" data-tab="dashboard">Tableau de bord</button>
     <button id="tab-history" class="tab" type="button" role="tab" aria-selected="false" aria-controls="history" data-tab="history" tabindex="-1">Historique</button>
+    <button id="tab-pellets" class="tab" type="button" role="tab" aria-selected="false" aria-controls="pellets" data-tab="pellets" tabindex="-1">Nombre de sacs</button>
     <button id="tab-schedules" class="tab" type="button" role="tab" aria-selected="false" aria-controls="schedules" data-tab="schedules" tabindex="-1">Planifications</button>
   </nav>
 
@@ -128,6 +129,58 @@
         </div>
         <p id="history-empty" class="empty-state" hidden>Aucune mesure à afficher.</p>
         <p id="history-error" class="error-text" role="alert" hidden></p>
+      </div>
+    </section>
+
+    <section id="pellets" role="tabpanel" aria-labelledby="tab-pellets" hidden>
+      <div class="section-heading">
+        <div>
+          <h2>Nombre théorique de sacs</h2>
+          <p class="muted">Estimation à partir de la puissance et du temps de fonctionnement enregistrés.</p>
+        </div>
+        <button id="refresh-pellets" class="button button-secondary" type="button">Actualiser</button>
+      </div>
+
+      <div class="notice pellet-notice" role="note">
+        <strong>Estimation théorique, pas une mesure de consommation.</strong>
+        Les sacs réellement ajoutés sont notés manuellement : ils ne sont ni détectés ni déduits automatiquement de ce tableau.
+      </div>
+
+      <div class="card pellet-card">
+        <div class="pellet-toolbar">
+          <label class="pellet-season-field" for="pellet-season">
+            <span>Saison de chauffe</span>
+            <select id="pellet-season"></select>
+          </label>
+          <p id="pellet-season-summary" class="muted" role="status">Chargement de la saison…</p>
+        </div>
+        <p id="pellet-assumptions" class="muted pellet-method">Saison du 1er septembre au 31 août · sacs de 15 kg · interpolation de 0,94 à 1,49 kg/h sur les niveaux 1 à 5.</p>
+        <p class="muted pellet-method">États comptés : allumage, flamme présente et fonctionnement. Les jours consolidés utilisent un point toutes les 5 minutes.</p>
+
+        <div class="pellet-table-container">
+          <table class="pellet-table" aria-label="Nombre théorique de sacs par mois">
+            <thead>
+              <tr>
+                <th scope="col">Mois</th>
+                <th scope="col">Temps pris en compte</th>
+                <th scope="col">kg théoriques</th>
+                <th scope="col">Sacs théoriques</th>
+              </tr>
+            </thead>
+            <tbody id="pellet-usage-body"></tbody>
+            <tfoot>
+              <tr>
+                <th id="pellet-total-label" scope="row">Total saison</th>
+                <td id="pellet-total-time">--</td>
+                <td id="pellet-total-kg">--</td>
+                <td id="pellet-total-sacks">--</td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+        <p id="pellet-empty" class="empty-state" hidden>Aucune consommation estimable sur cette saison.</p>
+        <p id="pellet-data-warning" class="notice pellet-data-warning" role="status" hidden></p>
+        <p id="pellet-error" class="error-text" role="alert" hidden></p>
       </div>
     </section>
 

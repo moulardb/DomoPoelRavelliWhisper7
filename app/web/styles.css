@@ -567,7 +567,8 @@ select:focus-visible {
   margin-bottom: 1rem;
 }
 
-.history-period {
+.history-period,
+.pellet-season-field {
   display: flex;
   flex-direction: column;
   gap: 0.35rem;
@@ -576,7 +577,8 @@ select:focus-visible {
   font-weight: 700;
 }
 
-.history-period select {
+.history-period select,
+.pellet-season-field select {
   min-height: 2.75rem;
   border: 1px solid #b8c3ca;
   border-radius: 0.55rem;
@@ -624,6 +626,75 @@ select:focus-visible {
   max-width: 100%;
 }
 
+.pellet-card {
+  min-width: 0;
+}
+
+.pellet-toolbar {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.pellet-toolbar p {
+  margin: 0;
+}
+
+.pellet-method {
+  margin: 0.65rem 0 0;
+  font-size: 0.9rem;
+}
+
+.pellet-table-container {
+  margin-top: 1rem;
+  overflow-x: auto;
+}
+
+.pellet-table {
+  width: 100%;
+  min-width: 38rem;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.pellet-table th,
+.pellet-table td {
+  border-bottom: 1px solid var(--border);
+  padding: 0.75rem;
+  text-align: right;
+}
+
+.pellet-table th:first-child,
+.pellet-table td:first-child {
+  text-align: left;
+}
+
+.pellet-table thead th {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.pellet-table tbody tr:hover {
+  background: #f7f9fa;
+}
+
+.pellet-table tfoot {
+  background: #f3f5f7;
+  font-weight: 800;
+}
+
+.pellet-table tfoot th,
+.pellet-table tfoot td {
+  border-top: 2px solid var(--border);
+  border-bottom: 0;
+}
+
+.pellet-data-warning {
+  margin: 1rem 0 0;
+  font-size: 0.9rem;
+}
+
 .footer {
   color: var(--muted);
   font-size: 0.85rem;
@@ -648,17 +719,25 @@ select:focus-visible {
 
   .tabs {
     width: 100%;
+    overflow-x: auto;
   }
 
   .tab {
-    flex: 1;
-    padding-inline: 0.35rem;
+    flex: 1 0 auto;
+    padding-inline: 0.65rem;
     font-size: 0.9rem;
+    white-space: nowrap;
   }
 
-  .history-toolbar {
+  .history-toolbar,
+  .pellet-toolbar {
     align-items: flex-start;
     flex-direction: column;
+  }
+
+  .pellet-season-field,
+  .pellet-season-field select {
+    width: 100%;
   }
 
   .main-content {
