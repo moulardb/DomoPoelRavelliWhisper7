@@ -1,0 +1,56 @@
+from __future__ import annotations
+
+import re
+import unittest
+from html.parser import HTMLParser
+from pathlib import Path
+
+
+WEB_ROOT = Path(__file__).parents[1] / "app" / "web"
+
+
+class IdParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.ids: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = dict(attrs)
+        if values.get("id"):
+            self.ids.append(str(values["id"]))
+
+
+class WebTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.html = (WEB_ROOT / "index.html").read_text(encoding="utf-8")
+        cls.javascript = (WEB_ROOT / "app.js").read_text(encoding="utf-8")
+        cls.parser = IdParser()
+        cls.parser.feed(cls.html)
+
+    def test_html_ids_are_unique_and_javascript_references_exist(self) -> None:
+        self.assertEqual(len(self.parser.ids), len(set(self.parser.ids)))
+        references = set(re.findall(r'byId\("([^"]+)"\)', self.javascript))
+        self.assertFalse(references - set(self.parser.ids))
+        self.assertTrue({"dashboard", "history", "schedules"}.issubset(self.parser.ids))
+
+    def test_tab_controls_reference_existing_panels(self) -> None:
+        controls = re.findall(r'id="tab-[^"]+"[^>]*aria-controls="([^"]+)"', self.html)
+        self.assertCountEqual(controls, ["dashboard", "history", "schedules"])
+        self.assertTrue(set(controls).issubset(self.parser.ids))
+
+    def test_svg_references_reference_existing_symbols(self) -> None:
+        references = set(re.findall(r'href="#([^"]+)"', self.html))
+        self.assertTrue(references)
+        self.assertTrue(references.issubset(set(self.parser.ids)))
+
+    def test_live_setpoint_controls_are_disabled_by_default(self) -> None:
+        for element_id in ("setpoint-minus", "setpoint-plus", "setpoint-review", "setpoint-confirm"):
+            with self.subTest(element_id=element_id):
+                match = re.search(rf'<button id="{element_id}"[^>]*>', self.html)
+                self.assertIsNotNone(match)
+                self.assertIn("disabled", match.group(0))
+
+
+if __name__ == "__main__":
+    unittest.main()

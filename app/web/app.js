@@ -29,9 +29,20 @@ const errorNames = {
   "weekdays must be a non-empty list": "Sélectionnez au moins un jour.",
   "temperature is outside configured bounds": "La température est hors des limites autorisées.",
 };
+const finalCommandStatuses = new Set(["applied", "failed", "rejected", "blocked", "unknown"]);
 
 let currentConfig = null;
+let latestState = null;
+let activeAlarms = [];
+let activeTab = "dashboard";
 let refreshInProgress = false;
+let historyInProgress = false;
+let historyMeasurements = [];
+let historyResizeFrame = null;
+let setpointTarget = null;
+let setpointDirty = false;
+let setpointSending = false;
+let setpointCountdown = null;
 
 async function api(path, options = {}) {
   const headers = { Accept: "application/json", ...(options.headers || {}) };
@@ -86,6 +97,31 @@ function clearMessage() {
   byId("message").textContent = "";
 }
 
+function setSetpointFeedback(text, kind = "pending") {
+  const feedback = byId("setpoint-feedback");
+  feedback.textContent = text;
+  feedback.className = `setpoint-feedback feedback-${kind}`;
+}
+
+function renderStatusIcon(state, alarmMessages) {
+  const icon = byId("status-icon");
+  const use = byId("status-icon-use");
+  if (alarmMessages.length > 0) {
+    icon.hidden = false;
+    icon.setAttribute("class", "status-icon status-icon-alarm");
+    use.setAttribute("href", "#icon-alarm");
+    return;
+  }
+  const running = state && state.status && state.status !== "off" && state.status !== "unknown";
+  if (running) {
+    icon.hidden = false;
+    icon.setAttribute("class", "status-icon status-icon-flame");
+    use.setAttribute("href", "#icon-flame");
+    return;
+  }
+  icon.hidden = true;
+}
+
 function renderAlarms(state, alarms) {
   const messages = alarms.map((alarm) => alarm.message).filter(Boolean);
   if (state) {
@@ -108,6 +144,194 @@ function renderAlarms(state, alarms) {
   return uniqueMessages;
 }
 
+function updateSetpointControls() {
+  const hasMeasurement = latestState && Number.isFinite(latestState.setpoint);
+  if (!setpointDirty && hasMeasurement) {
+    setpointTarget = latestState.setpoint;
+  }
+  const minimum = currentConfig ? currentConfig.setpoint_min : 5;
+  const maximum = currentConfig ? currentConfig.setpoint_max : 40;
+  if (currentConfig && Number.isFinite(setpointTarget)) {
+    setpointTarget = Math.max(minimum, Math.min(maximum, setpointTarget));
+  }
+  byId("setpoint-target").textContent = formatTemperature(setpointTarget);
+
+  const writesEnabled = currentConfig && currentConfig.allow_writes;
+  const alarmActive = activeAlarms.length > 0;
+  const ready = Boolean(writesEnabled && !alarmActive && hasMeasurement && !setpointSending);
+  let note = "Utilisez + ou − puis validez la demande.";
+  if (!currentConfig) {
+    note = "Chargement des sécurités…";
+  } else if (!writesEnabled) {
+    note = "Commandes live désactivées : ALLOW_WRITES=false.";
+  } else if (alarmActive) {
+    note = "Commande bloquée tant qu’une alarme est active.";
+  } else if (!hasMeasurement) {
+    note = "Commande disponible après la première mesure valide.";
+  } else if (setpointSending) {
+    note = "Suivi de la commande en cours…";
+  }
+  byId("setpoint-lock-note").textContent = note;
+  byId("setpoint-minus").disabled = !ready || !Number.isFinite(setpointTarget) || setpointTarget <= minimum;
+  byId("setpoint-plus").disabled = !ready || !Number.isFinite(setpointTarget) || setpointTarget >= maximum;
+  byId("setpoint-review").disabled = !ready || !setpointDirty || setpointTarget === latestState.setpoint;
+}
+
+function changeSetpoint(delta) {
+  if (!latestState || !Number.isFinite(latestState.setpoint) || setpointSending) {
+    return;
+  }
+  if (!setpointDirty) {
+    setpointTarget = latestState.setpoint;
+    setpointDirty = true;
+  }
+  const minimum = currentConfig.setpoint_min;
+  const maximum = currentConfig.setpoint_max;
+  setpointTarget = Math.max(minimum, Math.min(maximum, setpointTarget + delta));
+  setSetpointFeedback("");
+  updateSetpointControls();
+}
+
+function stopSetpointCountdown() {
+  if (setpointCountdown !== null) {
+    window.clearInterval(setpointCountdown);
+    setpointCountdown = null;
+  }
+}
+
+function startSetpointCountdown() {
+  stopSetpointCountdown();
+  let remaining = 3;
+  const confirm = byId("setpoint-confirm");
+  confirm.disabled = true;
+  confirm.textContent = `Confirmer (${remaining} s)`;
+  setpointCountdown = window.setInterval(() => {
+    remaining -= 1;
+    if (remaining <= 0) {
+      stopSetpointCountdown();
+      confirm.disabled = false;
+      confirm.textContent = "Confirmer l’envoi";
+      return;
+    }
+    confirm.textContent = `Confirmer (${remaining} s)`;
+  }, 1000);
+}
+
+function openSetpointDialog() {
+  if (byId("setpoint-review").disabled) {
+    return;
+  }
+  byId("setpoint-dialog-text").textContent = `Passer de ${formatTemperature(latestState.setpoint)} à ${formatTemperature(setpointTarget)} ?`;
+  byId("setpoint-cancel").disabled = false;
+  byId("setpoint-dialog").showModal();
+  startSetpointCountdown();
+}
+
+function hideSetpointDialog() {
+  stopSetpointCountdown();
+  const dialog = byId("setpoint-dialog");
+  if (dialog.open) {
+    dialog.close();
+  }
+  byId("setpoint-confirm").disabled = true;
+  byId("setpoint-cancel").disabled = false;
+}
+
+function cancelSetpoint() {
+  if (setpointSending) {
+    return;
+  }
+  hideSetpointDialog();
+  setpointDirty = false;
+  setpointTarget = latestState && Number.isFinite(latestState.setpoint) ? latestState.setpoint : null;
+  setSetpointFeedback("");
+  updateSetpointControls();
+}
+
+async function confirmSetpoint() {
+  if (byId("setpoint-confirm").disabled || setpointSending) {
+    return;
+  }
+  const safetyValid = currentConfig
+    && currentConfig.allow_writes
+    && activeAlarms.length === 0
+    && latestState
+    && Number.isFinite(latestState.setpoint);
+  if (!safetyValid) {
+    hideSetpointDialog();
+    setpointDirty = false;
+    setSetpointFeedback("Demande annulée : les conditions de sécurité ne sont plus remplies.", "error");
+    updateSetpointControls();
+    return;
+  }
+  const target = setpointTarget;
+  setpointSending = true;
+  stopSetpointCountdown();
+  byId("setpoint-confirm").disabled = true;
+  byId("setpoint-confirm").textContent = "Enregistrement…";
+  byId("setpoint-cancel").disabled = true;
+  updateSetpointControls();
+  try {
+    const result = await api("/api/v1/setpoint", {
+      method: "POST",
+      body: JSON.stringify({ temperature: target }),
+    });
+    hideSetpointDialog();
+    setSetpointFeedback(`Demande #${result.command_id} enregistrée pour ${formatTemperature(target)}. En attente du collecteur : elle n’est pas encore envoyée au poêle.`);
+    pollCommand(result.command_id, target);
+  } catch (error) {
+    hideSetpointDialog();
+    setpointSending = false;
+    setSetpointFeedback(error.message, "error");
+    updateSetpointControls();
+  }
+}
+
+async function pollCommand(commandId, target, attempt = 0) {
+  try {
+    const payload = await api("/api/v1/commands?limit=100");
+    const command = payload.commands.find((item) => item.id === commandId);
+    if (!command) {
+      throw new Error("Commande introuvable dans l’historique.");
+    }
+    if (command.status === "pending") {
+      setSetpointFeedback(`Commande #${commandId} en attente du prochain passage du collecteur.`);
+    } else if (command.status === "sending") {
+      setSetpointFeedback(`Commande #${commandId} : envoi au poêle en cours…`);
+    }
+    if (finalCommandStatuses.has(command.status)) {
+      setpointSending = false;
+      setpointDirty = false;
+      if (command.status === "applied") {
+        setSetpointFeedback(`Consigne ${formatTemperature(target)} appliquée par le poêle.`, "success");
+        updateSetpointControls();
+        await refreshDashboard();
+      } else {
+        const messages = {
+          failed: "La commande a échoué. Aucune répétition automatique n’a été effectuée.",
+          rejected: "La commande a été refusée par les sécurités du collecteur.",
+          blocked: "La commande est bloquée car l’écriture est désactivée.",
+          unknown: "Résultat incertain : vérifiez le poêle physiquement. Aucune répétition automatique n’a été effectuée.",
+        };
+        setSetpointFeedback(`Commande #${commandId} : ${messages[command.status]}`, "error");
+        setpointTarget = latestState && Number.isFinite(latestState.setpoint) ? latestState.setpoint : target;
+        updateSetpointControls();
+      }
+      return;
+    }
+  } catch (error) {
+    setSetpointFeedback(`Suivi de la commande #${commandId} interrompu : ${error.message}`, "error");
+  }
+  if (attempt >= 30) {
+    setpointSending = false;
+    setpointDirty = false;
+    setSetpointFeedback(`Statut de la commande #${commandId} toujours indisponible. Vérifiez l’historique des commandes et le poêle.`, "error");
+    updateSetpointControls();
+    return;
+  }
+  window.setTimeout(() => pollCommand(commandId, target, attempt + 1), 2000);
+}
+
 async function refreshDashboard() {
   if (refreshInProgress) {
     return;
@@ -116,40 +340,46 @@ async function refreshDashboard() {
   const refreshButton = byId("refresh");
   refreshButton.disabled = true;
   setConnectionStatus("pending", "Connexion…");
-  const [stateResult, alarmsResult] = await Promise.allSettled([
-    api("/api/v1/state"),
-    api("/api/v1/alarms?active=true"),
-  ]);
-  const state = stateResult.status === "fulfilled" ? stateResult.value : null;
-  const alarms = alarmsResult.status === "fulfilled" ? alarmsResult.value.alarms : [];
-  const alarmMessages = renderAlarms(state, alarms);
-  const healthy = stateResult.status === "fulfilled"
-    && alarmsResult.status === "fulfilled"
-    && alarmMessages.length === 0;
+  try {
+    const [stateResult, alarmsResult] = await Promise.allSettled([
+      api("/api/v1/state"),
+      api("/api/v1/alarms?active=true"),
+    ]);
+    const state = stateResult.status === "fulfilled" ? stateResult.value : null;
+    const alarms = alarmsResult.status === "fulfilled" ? alarmsResult.value.alarms : [];
+    latestState = state;
+    activeAlarms = renderAlarms(state, alarms);
+    renderStatusIcon(state, activeAlarms);
+    const healthy = stateResult.status === "fulfilled"
+      && alarmsResult.status === "fulfilled"
+      && activeAlarms.length === 0;
 
-  if (state) {
-    byId("ambient-temperature").textContent = formatTemperature(state.ambient_temperature);
-    byId("setpoint").textContent = formatTemperature(state.setpoint);
-    byId("stove-state").textContent = stateNames[state.status] || state.status || "Inconnu";
-    byId("measured-at").textContent = formatDate(state.captured_at);
-    byId("last-update").textContent = `Dernière mesure : ${formatDate(state.captured_at)}`;
-  } else {
-    byId("ambient-temperature").textContent = "-- °C";
-    byId("setpoint").textContent = "-- °C";
-    byId("stove-state").textContent = "Inconnu";
-    byId("measured-at").textContent = "Non disponible";
-    byId("last-update").textContent = "Dernière mesure indisponible";
+    if (state) {
+      byId("ambient-temperature").textContent = formatTemperature(state.ambient_temperature);
+      byId("setpoint").textContent = formatTemperature(state.setpoint);
+      byId("stove-state").textContent = stateNames[state.status] || state.status || "Inconnu";
+      byId("measured-at").textContent = formatDate(state.captured_at);
+      byId("last-update").textContent = `Dernière mesure : ${formatDate(state.captured_at)}`;
+    } else {
+      byId("ambient-temperature").textContent = "-- °C";
+      byId("setpoint").textContent = "-- °C";
+      byId("stove-state").textContent = "Inconnu";
+      byId("measured-at").textContent = "Non disponible";
+      byId("last-update").textContent = "Dernière mesure indisponible";
+    }
+
+    const errors = [stateResult, alarmsResult]
+      .filter((result) => result.status === "rejected")
+      .map((result) => result.reason.message);
+    const dashboardError = byId("dashboard-error");
+    dashboardError.textContent = errors.join(" ");
+    dashboardError.hidden = errors.length === 0;
+    setConnectionStatus(healthy ? "ok" : "ko", healthy ? "OK" : "KO");
+    updateSetpointControls();
+  } finally {
+    refreshButton.disabled = false;
+    refreshInProgress = false;
   }
-
-  const errors = [stateResult, alarmsResult]
-    .filter((result) => result.status === "rejected")
-    .map((result) => result.reason.message);
-  const dashboardError = byId("dashboard-error");
-  dashboardError.textContent = errors.join(" ");
-  dashboardError.hidden = errors.length === 0;
-  setConnectionStatus(healthy ? "ok" : "ko", healthy ? "OK" : "KO");
-  refreshButton.disabled = false;
-  refreshInProgress = false;
 }
 
 function updateSchedulerNotice() {
@@ -175,6 +405,7 @@ async function loadConfig() {
   } catch (error) {
     showMessage(error.message);
   }
+  updateSetpointControls();
 }
 
 function scheduleDays(weekdays) {
@@ -190,7 +421,6 @@ function renderSchedules(schedules) {
   for (const schedule of schedules) {
     const article = document.createElement("article");
     article.className = "card schedule-item";
-
     const content = document.createElement("div");
     const title = document.createElement("h3");
     title.textContent = schedule.name;
@@ -211,7 +441,6 @@ function renderSchedules(schedules) {
     remove.dataset.scheduleName = schedule.name;
     remove.textContent = "Supprimer";
     remove.setAttribute("aria-label", `Supprimer la planification ${schedule.name}`);
-
     article.append(content, remove);
     list.appendChild(article);
   }
@@ -283,7 +512,164 @@ async function deleteSchedule(event) {
   }
 }
 
+function chartTime(value, range) {
+  const date = new Date(value);
+  if (range > 86400000) {
+    return date.toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  }
+  return date.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+}
+
+function drawHistoryChart(points) {
+  const canvas = byId("history-chart");
+  const context = canvas.getContext("2d");
+  if (!context) {
+    return;
+  }
+  const width = Math.max(1, canvas.parentElement.clientWidth);
+  const height = 320;
+  const ratio = window.devicePixelRatio || 1;
+  canvas.width = Math.round(width * ratio);
+  canvas.height = Math.round(height * ratio);
+  canvas.style.width = `${width}px`;
+  canvas.style.height = `${height}px`;
+  context.setTransform(ratio, 0, 0, ratio, 0, 0);
+  context.clearRect(0, 0, width, height);
+
+  const margin = { top: 20, right: 16, bottom: 44, left: width < 480 ? 38 : 48 };
+  const plotWidth = Math.max(1, width - margin.left - margin.right);
+  const plotHeight = height - margin.top - margin.bottom;
+  const values = points.flatMap((point) => [point.ambient_temperature, point.setpoint])
+    .filter((value) => typeof value === "number" && Number.isFinite(value));
+  if (values.length === 0) {
+    return;
+  }
+  let minimum = Math.min(...values);
+  let maximum = Math.max(...values);
+  const padding = Math.max(1, (maximum - minimum) * 0.15);
+  minimum -= padding;
+  maximum += padding;
+  const times = points.map((point) => Date.parse(point.captured_at));
+  const firstTime = Math.min(...times);
+  const lastTime = Math.max(...times);
+  const range = Math.max(1, lastTime - firstTime);
+  const x = (time) => margin.left + ((time - firstTime) / range) * plotWidth;
+  const y = (value) => margin.top + ((maximum - value) / (maximum - minimum)) * plotHeight;
+
+  context.font = "11px system-ui";
+  context.lineWidth = 1;
+  for (let index = 0; index <= 4; index += 1) {
+    const value = maximum - (index / 4) * (maximum - minimum);
+    const lineY = margin.top + (index / 4) * plotHeight;
+    context.beginPath();
+    context.strokeStyle = "#dfe5e8";
+    context.moveTo(margin.left, lineY);
+    context.lineTo(width - margin.right, lineY);
+    context.stroke();
+    context.fillStyle = "#5b6870";
+    context.textAlign = "right";
+    context.textBaseline = "middle";
+    context.fillText(`${value.toFixed(1)}°`, margin.left - 7, lineY);
+  }
+
+  const tickCount = width < 480 ? 2 : 4;
+  context.fillStyle = "#5b6870";
+  context.textBaseline = "top";
+  for (let index = 0; index < tickCount; index += 1) {
+    const ratioX = index / (tickCount - 1);
+    const time = firstTime + ratioX * range;
+    context.textAlign = index === 0 ? "left" : index === tickCount - 1 ? "right" : "center";
+    context.fillText(chartTime(time, range), margin.left + ratioX * plotWidth, height - margin.bottom + 12);
+  }
+
+  const drawSeries = (key, color) => {
+    context.beginPath();
+    context.strokeStyle = color;
+    context.lineWidth = 2.2;
+    context.lineJoin = "round";
+    context.lineCap = "round";
+    let started = false;
+    let lastPoint = null;
+    for (const point of points) {
+      const value = point[key];
+      if (typeof value !== "number" || !Number.isFinite(value)) {
+        started = false;
+        lastPoint = null;
+        continue;
+      }
+      const pointX = x(Date.parse(point.captured_at));
+      const pointY = y(value);
+      if (!started) {
+        context.moveTo(pointX, pointY);
+        started = true;
+      } else {
+        context.lineTo(pointX, pointY);
+      }
+      lastPoint = { x: pointX, y: pointY };
+    }
+    context.stroke();
+    if (points.length === 1 && lastPoint) {
+      context.beginPath();
+      context.fillStyle = color;
+      context.arc(lastPoint.x, lastPoint.y, 4, 0, Math.PI * 2);
+      context.fill();
+    }
+  };
+  drawSeries("ambient_temperature", "#2478a5");
+  drawSeries("setpoint", "#b94f1d");
+}
+
+function renderHistory() {
+  if (activeTab !== "history") {
+    return;
+  }
+  const points = historyMeasurements.filter((point) => {
+    const time = Date.parse(point.captured_at);
+    return Number.isFinite(time) && (
+      Number.isFinite(point.ambient_temperature) || Number.isFinite(point.setpoint)
+    );
+  });
+  const canvas = byId("history-chart");
+  const empty = byId("history-empty");
+  if (points.length === 0) {
+    canvas.hidden = true;
+    empty.hidden = false;
+    byId("history-summary").textContent = "Aucune mesure à afficher.";
+    return;
+  }
+  canvas.hidden = false;
+  empty.hidden = true;
+  const summary = `${points.length} mesures · du ${formatDate(points[0].captured_at)} au ${formatDate(points[points.length - 1].captured_at)}`;
+  byId("history-summary").textContent = summary;
+  canvas.setAttribute("aria-label", `Graphique des températures. ${summary}`);
+  drawHistoryChart(points);
+}
+
+async function loadHistory() {
+  if (historyInProgress) {
+    return;
+  }
+  historyInProgress = true;
+  const button = byId("refresh-history");
+  const error = byId("history-error");
+  button.disabled = true;
+  error.hidden = true;
+  try {
+    const limit = byId("history-limit").value;
+    const payload = await api(`/api/v1/measurements?limit=${encodeURIComponent(limit)}`);
+    historyMeasurements = payload.measurements.slice().reverse();
+    renderHistory();
+  } catch (requestError) {
+    error.textContent = requestError.message;
+    error.hidden = false;
+  } finally {
+    button.disabled = false;
+    historyInProgress = false;
+  }
+}
+
 function selectTab(name, focus = false) {
+  activeTab = name;
   for (const tab of document.querySelectorAll("[data-tab]")) {
     const selected = tab.dataset.tab === name;
     tab.setAttribute("aria-selected", String(selected));
@@ -292,34 +678,84 @@ function selectTab(name, focus = false) {
       tab.focus();
     }
   }
-  byId("dashboard").hidden = name !== "dashboard";
-  byId("schedules").hidden = name !== "schedules";
+  for (const panel of ["dashboard", "history", "schedules"]) {
+    byId(panel).hidden = panel !== name;
+  }
   if (name === "schedules") {
     loadSchedules();
+  } else if (name === "history") {
+    renderHistory();
+    loadHistory();
   }
 }
 
-for (const tab of document.querySelectorAll("[data-tab]")) {
+const tabs = [...document.querySelectorAll("[data-tab]")];
+for (const [index, tab] of tabs.entries()) {
   tab.addEventListener("click", () => selectTab(tab.dataset.tab));
   tab.addEventListener("keydown", (event) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") {
       return;
     }
     event.preventDefault();
-    selectTab(tab.dataset.tab === "dashboard" ? "schedules" : "dashboard", true);
+    const direction = event.key === "ArrowRight" ? 1 : -1;
+    const next = tabs[(index + direction + tabs.length) % tabs.length];
+    selectTab(next.dataset.tab, true);
   });
 }
 
 byId("refresh").addEventListener("click", refreshDashboard);
+byId("refresh-history").addEventListener("click", loadHistory);
+byId("history-limit").addEventListener("change", loadHistory);
 byId("schedule-form").addEventListener("submit", createSchedule);
 byId("schedule-list").addEventListener("click", deleteSchedule);
+byId("setpoint-minus").addEventListener("click", () => changeSetpoint(-1));
+byId("setpoint-plus").addEventListener("click", () => changeSetpoint(1));
+byId("setpoint-review").addEventListener("click", openSetpointDialog);
+byId("setpoint-cancel").addEventListener("click", cancelSetpoint);
+byId("setpoint-confirm").addEventListener("click", confirmSetpoint);
+byId("setpoint-dialog").addEventListener("cancel", (event) => {
+  event.preventDefault();
+  cancelSetpoint();
+});
+byId("logout").addEventListener("click", async () => {
+  const button = byId("logout");
+  button.disabled = true;
+  try {
+    await api("/logout", { method: "POST" });
+    window.location.replace("/logged-out");
+  } catch (error) {
+    button.disabled = false;
+    showMessage(error.message);
+  }
+});
+window.addEventListener("resize", () => {
+  if (activeTab !== "history") {
+    return;
+  }
+  if (historyResizeFrame !== null) {
+    window.cancelAnimationFrame(historyResizeFrame);
+  }
+  historyResizeFrame = window.requestAnimationFrame(() => {
+    historyResizeFrame = null;
+    renderHistory();
+  });
+});
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) {
     refreshDashboard();
+    loadConfig();
+    if (activeTab === "history") {
+      loadHistory();
+    }
   }
 });
 
 refreshDashboard();
 loadConfig();
-loadSchedules();
-window.setInterval(refreshDashboard, 30000);
+window.setInterval(() => {
+  refreshDashboard();
+  loadConfig();
+  if (activeTab === "history") {
+    loadHistory();
+  }
+}, 30000);

@@ -52,9 +52,11 @@ class ApiTests(unittest.TestCase):
             raw = error.read()
             return error.code, json.loads(raw) if raw else None
 
-    def raw_request(self, path: str, authorization: str | None = None):
+    def raw_request(
+        self, path: str, authorization: str | None = None, method: str = "GET"
+    ):
         headers = {"Authorization": authorization} if authorization else {}
-        request = Request(self.base + path, headers=headers)
+        request = Request(self.base + path, headers=headers, method=method)
         try:
             with urlopen(request, timeout=2) as response:
                 return response.status, response.headers, response.read()
@@ -93,6 +95,14 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(headers.get_content_type() == "text/html")
         self.assertIn(b'<html lang="fr">', body)
+        for marker in (
+            b'id="status-icon"',
+            b'id="history-chart"',
+            b'id="setpoint-plus"',
+            b'id="setpoint-dialog"',
+            b'id="logout"',
+        ):
+            self.assertIn(marker, body)
         self.assertEqual(headers.get("X-Content-Type-Options"), "nosniff")
         self.assertIn("default-src 'self'", headers.get("Content-Security-Policy", ""))
         for path, marker in (
@@ -113,6 +123,26 @@ class ApiTests(unittest.TestCase):
         self.assertIn("setpoint_min", json.loads(body))
         status, _, _ = self.raw_request("/", "Bearer test-token")
         self.assertEqual(status, 401)
+
+    def test_logout_rotates_basic_realm_and_serves_public_logged_out_page(self) -> None:
+        self.start()
+        status, headers, _ = self.raw_request("/")
+        self.assertEqual(status, 401)
+        initial_challenge = headers.get("WWW-Authenticate")
+        authorization = self.basic("admin", "test-password")
+
+        status, _, _ = self.raw_request("/logout", "Bearer test-token", "POST")
+        self.assertEqual(status, 401)
+        status, _, _ = self.raw_request("/logout", authorization, "POST")
+        self.assertEqual(status, 204)
+
+        status, headers, _ = self.raw_request("/")
+        self.assertEqual(status, 401)
+        self.assertNotEqual(headers.get("WWW-Authenticate"), initial_challenge)
+        self.assertIn("domopoel-", headers.get("WWW-Authenticate", ""))
+        status, _, body = self.raw_request("/logged-out")
+        self.assertEqual(status, 200)
+        self.assertIn("Déconnexion effectuée".encode("utf-8"), body)
 
     def test_setpoint_is_rejected_when_writes_are_disabled(self) -> None:
         self.start(allow_writes=False)

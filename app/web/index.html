@@ -9,21 +9,39 @@
   <script defer src="/app.js"></script>
 </head>
 <body>
+  <svg class="svg-sprite" aria-hidden="true">
+    <symbol id="icon-flame" viewBox="0 0 24 24">
+      <path d="M12 22c4.4 0 8-3.6 8-8 0-5-4-8-6-12-1 4-4 5-4 9-1-1-2-2-2-4-2 2-4 5-4 8 0 4.4 3.6 7 8 7Z" fill="currentColor"/>
+      <path d="M12 22c-2.2 0-4-1.8-4-4 0-2 1.5-3.5 3-5 .5 1.5 2 2 2 3.5 1-.5 1.5-1.5 1.5-2.5 1.5 1.2 2.5 2.5 2.5 4 0 2.2-1.8 4-4 4Z" fill="#fff" opacity=".55"/>
+    </symbol>
+    <symbol id="icon-alarm" viewBox="0 0 24 24">
+      <path d="M12 3 2.5 20h19L12 3Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+      <path d="M12 9v5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+      <circle cx="12" cy="17" r="1.2" fill="currentColor"/>
+    </symbol>
+  </svg>
+
   <header class="header">
     <div class="container header-content">
       <div>
         <p class="eyebrow">DOMOPOEL</p>
         <h1>Poêle Ravelli</h1>
       </div>
-      <div id="connection-status" class="status status-pending" role="status" aria-live="polite">
-        <span class="status-dot" aria-hidden="true"></span>
-        <span id="status-text">Connexion…</span>
+      <div class="header-actions">
+        <div id="connection-status" class="status status-pending" role="status" aria-live="polite">
+          <svg id="status-icon" class="status-icon" viewBox="0 0 24 24" aria-hidden="true" hidden>
+            <use id="status-icon-use" href="#icon-flame"></use>
+          </svg>
+          <span id="status-text">Connexion…</span>
+        </div>
+        <button id="logout" class="logout-button" type="button">Déconnexion</button>
       </div>
     </div>
   </header>
 
   <nav class="container tabs" aria-label="Navigation principale" role="tablist">
     <button id="tab-dashboard" class="tab" type="button" role="tab" aria-selected="true" aria-controls="dashboard" data-tab="dashboard">Tableau de bord</button>
+    <button id="tab-history" class="tab" type="button" role="tab" aria-selected="false" aria-controls="history" data-tab="history" tabindex="-1">Historique</button>
     <button id="tab-schedules" class="tab" type="button" role="tab" aria-selected="false" aria-controls="schedules" data-tab="schedules" tabindex="-1">Planifications</button>
   </nav>
 
@@ -48,7 +66,14 @@
         <article class="card metric">
           <h3>Consigne</h3>
           <p id="setpoint" class="metric-value">-- °C</p>
-          <p class="muted">Température demandée au poêle</p>
+          <div class="setpoint-editor" aria-label="Ajuster la consigne demandée">
+            <button id="setpoint-minus" class="setpoint-step" type="button" aria-label="Diminuer la consigne" disabled>−</button>
+            <output id="setpoint-target" class="setpoint-target" aria-live="polite">-- °C</output>
+            <button id="setpoint-plus" class="setpoint-step" type="button" aria-label="Augmenter la consigne" disabled>+</button>
+          </div>
+          <button id="setpoint-review" class="button button-primary setpoint-review" type="button" disabled>Demander cette consigne</button>
+          <p id="setpoint-lock-note" class="muted setpoint-note">Chargement des sécurités…</p>
+          <p id="setpoint-feedback" class="setpoint-feedback" aria-live="polite"></p>
         </article>
       </div>
 
@@ -71,6 +96,38 @@
         </dl>
       </article>
       <p id="dashboard-error" class="error-text" role="alert" hidden></p>
+    </section>
+
+    <section id="history" role="tabpanel" aria-labelledby="tab-history" hidden>
+      <div class="section-heading">
+        <div>
+          <h2>Historique des températures</h2>
+          <p class="muted">Température ambiante et consigne enregistrées dans SQLite.</p>
+        </div>
+        <button id="refresh-history" class="button button-secondary" type="button">Actualiser</button>
+      </div>
+      <div class="card history-card">
+        <div class="history-toolbar">
+          <label class="history-limit" for="history-limit">
+            <span>Nombre de mesures</span>
+            <select id="history-limit">
+              <option value="100">100</option>
+              <option value="500" selected>500</option>
+              <option value="1000">1000</option>
+            </select>
+          </label>
+          <div class="chart-legend" aria-label="Légende">
+            <span class="legend-item"><span class="legend-line legend-ambient"></span>Température</span>
+            <span class="legend-item"><span class="legend-line legend-setpoint"></span>Consigne</span>
+          </div>
+        </div>
+        <p id="history-summary" class="muted">Chargement de l’historique…</p>
+        <div class="chart-container">
+          <canvas id="history-chart" role="img" aria-label="Graphique de la température ambiante et de la consigne"></canvas>
+        </div>
+        <p id="history-empty" class="empty-state" hidden>Aucune mesure à afficher.</p>
+        <p id="history-error" class="error-text" role="alert" hidden></p>
+      </div>
     </section>
 
     <section id="schedules" role="tabpanel" aria-labelledby="tab-schedules" hidden>
@@ -133,6 +190,16 @@
       <p id="empty-schedules" class="card empty-state">Aucune planification enregistrée.</p>
     </section>
   </main>
+
+  <dialog id="setpoint-dialog" class="confirm-dialog" aria-labelledby="setpoint-dialog-title">
+    <h2 id="setpoint-dialog-title">Confirmer la nouvelle consigne</h2>
+    <p id="setpoint-dialog-text"></p>
+    <p class="muted">Le bouton de confirmation sera disponible dans 3 secondes. Aucune demande n’est envoyée avant votre validation.</p>
+    <div class="dialog-actions">
+      <button id="setpoint-cancel" class="button button-secondary" type="button">Annuler</button>
+      <button id="setpoint-confirm" class="button button-primary" type="button" disabled>Confirmer (3 s)</button>
+    </div>
+  </dialog>
 
   <footer class="container footer">
     <p>Actualisation automatique toutes les 30 secondes.</p>

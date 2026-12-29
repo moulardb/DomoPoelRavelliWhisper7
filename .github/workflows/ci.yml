@@ -59,6 +59,8 @@ jobs:
         run: |
           test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/)" = "401"
           curl -fsS -u admin:smoke-test http://127.0.0.1:18080/ | grep -q 'DomoPoel'
+          curl -fsS -u admin:smoke-test http://127.0.0.1:18080/ | grep -q 'history-chart'
+          curl -fsS http://127.0.0.1:18080/logged-out | grep -q 'Déconnexion'
           curl -fsS -u admin:smoke-test http://127.0.0.1:18080/api/v1/config | grep -q 'allow_writes'
       - name: Stop smoke container
         if: always()
