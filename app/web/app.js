@@ -29,7 +29,7 @@ const errorNames = {
   "time must use HH:MM": "Les horaires doivent être au format HH:MM.",
   "end must be later than start": "L’heure de fin doit être postérieure à l’heure de début.",
   "weekdays must be a non-empty list": "Sélectionnez au moins un jour.",
-  "temperature is outside configured bounds": "La température est hors des limites autorisées.",
+  "temperature is outside allowed bounds": "La température est hors des limites autorisées.",
 };
 const finalCommandStatuses = new Set(["applied", "failed", "rejected", "blocked", "unknown"]);
 

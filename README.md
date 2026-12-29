@@ -65,12 +65,11 @@ python3 -m app
 | `WEB_PASSWORD` | obligatoire | Mot de passe Basic de l’interface web, utilisateur `admin` |
 | `ALLOW_WRITES` | `false` | Autorise les écritures de consigne |
 | `SCHEDULER_ENABLED` | `false` | Active l’application des plages horaires |
-| `SETPOINT_MIN` / `SETPOINT_MAX` | `5` / `28` | Bornes de sécurité acceptées, dans la plage imposée 5..28 °C |
 | `TZ` | `Europe/Paris` | Fuseau des programmes |
 | `BIND_ADDRESS` | `127.0.0.1` | Adresse hôte sur laquelle publier API et ntfy |
 | `NTFY_TOKEN` | vide | Token de publication du collecteur |
 
-La plage 5..28 °C est volontairement plus stricte que la plage constructeur. Une configuration hors de ces bornes empêche le démarrage : remplacer notamment toute ancienne valeur `SETPOINT_MAX=40` par `28`.
+Les consignes sont fixées par les constantes Python `SETPOINT_MIN = 5` et `SETPOINT_MAX = 28` dans [`app/config.py`](app/config.py). Il n’existe **plus de variables Docker correspondantes**. Les anciennes variables d’environnement `SETPOINT_MIN` et `SETPOINT_MAX` sont ignorées : elles ne peuvent ni élargir ni réduire cette plage de sécurité.
 
 ## API
 

@@ -135,7 +135,9 @@ class ApiTests(unittest.TestCase):
             "/api/v1/config", self.basic("admin", "test-password")
         )
         self.assertEqual(status, 200)
-        self.assertIn("setpoint_min", json.loads(body))
+        payload = json.loads(body)
+        self.assertEqual(payload["setpoint_min"], 5)
+        self.assertEqual(payload["setpoint_max"], 28)
         status, _, _ = self.raw_request("/", "Bearer test-token")
         self.assertEqual(status, 401)
 
@@ -185,7 +187,7 @@ class ApiTests(unittest.TestCase):
                     "POST", "/api/v1/setpoint", {"temperature": temperature}
                 )
                 self.assertEqual(status, 400)
-                self.assertEqual(payload["error"], "temperature is outside configured bounds")
+                self.assertEqual(payload["error"], "temperature is outside allowed bounds")
         self.assertEqual(self.database.list_commands(), [])
         status, payload = self.request("POST", "/api/v1/setpoint", {"temperature": 28})
         self.assertEqual(status, 202)

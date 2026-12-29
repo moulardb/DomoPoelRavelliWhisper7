@@ -8,8 +8,6 @@ x-app-environment: &app-environment
   API_PORT: 8080
   ALLOW_WRITES: ${ALLOW_WRITES:-false}
   SCHEDULER_ENABLED: ${SCHEDULER_ENABLED:-false}
-  SETPOINT_MIN: ${SETPOINT_MIN:-5}
-  SETPOINT_MAX: ${SETPOINT_MAX:-28}
   NTFY_BASE_URL: ${NTFY_INTERNAL_URL:-http://ntfy}
   NTFY_TOPIC: ${NTFY_TOPIC:-domopoel-alerts}
   NTFY_TOKEN: ${NTFY_TOKEN:-}

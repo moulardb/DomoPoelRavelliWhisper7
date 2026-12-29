@@ -6,8 +6,8 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 
-SETPOINT_HARD_MIN = 5
-SETPOINT_HARD_MAX = 28
+SETPOINT_MIN = 5
+SETPOINT_MAX = 28
 
 
 def _boolean(name: str, default: bool = False) -> bool:
@@ -35,16 +35,10 @@ class Config:
     web_password: str
     allow_writes: bool
     scheduler_enabled: bool
-    setpoint_min: int
-    setpoint_max: int
     ntfy_base_url: str | None
     ntfy_topic: str
     ntfy_token: str | None
     timezone: ZoneInfo
-
-    def __post_init__(self) -> None:
-        if not SETPOINT_HARD_MIN <= self.setpoint_min <= self.setpoint_max <= SETPOINT_HARD_MAX:
-            raise ValueError("setpoint bounds must be within 5..28")
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -57,8 +51,6 @@ class Config:
         poll_interval = float(os.getenv("POLL_INTERVAL", "30"))
         request_timeout = float(os.getenv("REQUEST_TIMEOUT", "5"))
         api_port = int(os.getenv("API_PORT", "8080"))
-        setpoint_min = int(os.getenv("SETPOINT_MIN", str(SETPOINT_HARD_MIN)))
-        setpoint_max = int(os.getenv("SETPOINT_MAX", str(SETPOINT_HARD_MAX)))
         if poll_interval <= 0 or request_timeout <= 0:
             raise ValueError("polling and timeout values must be positive")
         if not 1 <= api_port <= 65535:
@@ -83,8 +75,6 @@ class Config:
             web_password=web_password,
             allow_writes=_boolean("ALLOW_WRITES"),
             scheduler_enabled=_boolean("SCHEDULER_ENABLED"),
-            setpoint_min=setpoint_min,
-            setpoint_max=setpoint_max,
             ntfy_base_url=ntfy_base_url,
             ntfy_topic=os.getenv("NTFY_TOPIC", "domopoel-alerts"),
             ntfy_token=ntfy_token,

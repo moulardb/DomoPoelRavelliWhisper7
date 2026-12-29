@@ -6,7 +6,7 @@ import time
 from datetime import datetime, timezone
 from typing import Any, Callable
 
-from .config import Config
+from .config import Config, SETPOINT_MAX, SETPOINT_MIN
 from .db import Database
 from .models import PayloadError, StoveState, UnsupportedModelError, measurement_record
 from .notifier import NtfyNotifier
@@ -128,7 +128,7 @@ class Collector:
         temperature = payload.get("temperature") if isinstance(payload, dict) else None
         if (
             type(temperature) is not int
-            or not self.config.setpoint_min <= temperature <= self.config.setpoint_max
+            or not SETPOINT_MIN <= temperature <= SETPOINT_MAX
         ):
             self.database.update_command(command_id, "rejected", "invalid_setpoint")
             return False

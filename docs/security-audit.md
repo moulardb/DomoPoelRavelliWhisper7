@@ -9,12 +9,12 @@ Revue du serveur HTTP, de l’interface web, du collecteur, du client Ravelli, d
 ### Plage de consigne
 
 - La configuration autorisait auparavant des consignes jusqu’à 40 °C.
-- La plage logicielle est maintenant imposée entre **5 et 28 °C**, y compris lors de la construction directe de `Config`.
+- La plage logicielle est définie par les constantes Python **`SETPOINT_MIN = 5`** et **`SETPOINT_MAX = 28`** dans `app/config.py`. Elle n’est plus configurable par des variables Docker.
 - L’API refuse toute température hors de cette plage avant de créer une commande.
 - Le collecteur revérifie la plage avant toute écriture, y compris pour une commande ou une ancienne planification déjà présente dans SQLite.
 - Le client Ravelli refuse également tout registre autre que 50 et toute valeur hors de 5..28 °C avant d’émettre une requête HTTP.
 - Le minimum de 5 °C est volontairement plus strict que la demande initiale de bloquer uniquement les valeurs négatives.
-- Une variable `SETPOINT_MIN` ou `SETPOINT_MAX` hors de la plage 5..28 empêche le démarrage au lieu de laisser une configuration dangereuse.
+- Les anciennes variables d’environnement `SETPOINT_MIN` et `SETPOINT_MAX` sont ignorées. Elles ne peuvent ni élargir ni réduire la plage définie dans le programme.
 
 ### Requêtes navigateur et API
 

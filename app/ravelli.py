@@ -6,7 +6,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from .config import SETPOINT_HARD_MAX, SETPOINT_HARD_MIN
+from .config import SETPOINT_MAX, SETPOINT_MIN
 
 
 class ModuleError(RuntimeError):
@@ -76,7 +76,7 @@ class RavelliClient:
             raise ValueError("register and value must be integers")
         if register != 50:
             raise ValueError("only setpoint register 50 may be written")
-        if not SETPOINT_HARD_MIN <= value <= SETPOINT_HARD_MAX:
+        if not SETPOINT_MIN <= value <= SETPOINT_MAX:
             raise ValueError("setpoint must be within 5..28")
         payload = self._post(
             "/ajax/set-register",
