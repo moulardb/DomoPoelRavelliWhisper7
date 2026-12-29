@@ -88,6 +88,7 @@ Les POST `/api/v1` exigent `Content-Type: application/json`. Les écritures Basi
 | `GET` | `/api/v1/state` | Dernière mesure |
 | `GET` | `/api/v1/measurements?limit=100` | Dernières mesures, format historique compatible |
 | `GET` | `/api/v1/measurements?period=day` | Mesures de la période `day`, `week`, `month` ou `year`, sans `raw_json` |
+| `GET` | `/api/v1/pellet-usage?season=2026` | Estimation des kg et sacs par mois et pour la saison 2026-2027 |
 | `GET` | `/api/v1/alarms?active=true` | Alarmes actives ou historique |
 | `GET` | `/api/v1/commands?limit=100` | Commandes et leur résultat |
 | `POST` | `/api/v1/setpoint` | Dépose une consigne |
@@ -114,7 +115,7 @@ La réponse `202` signifie que la commande est en attente, pas que le poêle l�
 
 La page `/` affiche un état global (`OK` si la mesure et les alarmes sont accessibles et qu’aucune alarme n’est active, `KO` sinon), la température ambiante, la consigne, la dernière mesure et les alarmes actives. Une flamme indique le fonctionnement du poêle ; une icône d’alarme la remplace et reste prioritaire lorsqu’une alarme est active. Elle s’actualise toutes les 30 secondes.
 
-L’onglet **Historique** trace la température ambiante et la consigne avec un filtre calendaire : **journée par défaut**, semaine ISO, mois ou année, dans le fuseau `TZ`. L’onglet **Planifications** permet de créer, consulter et supprimer des plages de consigne.
+L’onglet **Historique** trace la température ambiante et la consigne avec un filtre calendaire : **journée par défaut**, semaine ISO, mois ou année, dans le fuseau `TZ`. L’onglet **Nombre de sacs** présente une estimation mensuelle et le total d’une saison de chauffe, du 1er septembre au 31 août. L’onglet **Planifications** permet de créer, consulter et supprimer des plages de consigne.
 
 Lorsque `ALLOW_WRITES=true`, les boutons `+` et `−` préparent une nouvelle consigne. Une confirmation devient disponible après 3 secondes, puis l’interface suit la commande dans `/api/v1/commands` : une réponse `202` est seulement une demande en attente, un envoi n’est annoncé qu’au statut `sending` et une application qu’au statut `applied`. Les commandes restent désactivées en cas d’alarme ou de mesure invalide, en plus des sécurités du collecteur.
 
@@ -136,6 +137,28 @@ Après une collecte réussie, le collecteur exécute au maximum une consolidatio
 Il s’agit du dernier point de la tranche, pas d’une moyenne : de brèves variations peuvent donc disparaître des mesures anciennes, tandis que les événements d’alarme restent dans leur table dédiée. Le mode `api` seul ne consolide rien ; le service `collector` doit tourner.
 
 SQLite utilise `auto_vacuum=FULL` et un `wal_checkpoint(TRUNCATE)` après chaque consolidation pour compacter le fichier et vider le WAL. Une base existante est migrée une fois au démarrage : cette opération peut prendre du temps, verrouiller brièvement la base et nécessite de l’espace libre temporaire. Les démarrages suivants ne répètent pas cette migration.
+
+## Estimation théorique des sacs
+
+L’onglet **Nombre de sacs** et `GET /api/v1/pellet-usage?season=2026` estiment la consommation à partir des mesures SQLite, sans écrire dans le poêle. Il ne s’agit **pas d’une mesure de granulés** : les sacs réellement ajoutés sont notés manuellement et ne sont ni détectés ni déduits automatiquement. L’interface affiche cet avertissement.
+
+Hypothèses fixées dans [`app/pellets.py`](app/pellets.py) :
+
+- un sac théorique pèse **15 kg** ;
+- une saison commence le **1er septembre** et se termine le **31 août** ; `season=2026` désigne donc la saison **2026-2027** ;
+- les mois sont calculés dans le fuseau `TZ` et un intervalle traversant minuit est réparti entre les deux mois ;
+- seuls les états `ignition`, `flame_present` et `working` sont comptés, sans alarme active ; arrêt, attente, éco-stop, nettoyage final et états inconnus sont exclus ;
+- la consommation suit une **interpolation linéaire théorique**, et non une courbe constructeur par niveau :
+
+| Niveau de puissance | 1 | 2 | 3 | 4 | 5 |
+|---|---:|---:|---:|---:|---:|
+| kg/h estimés | 0,94 | 1,0775 | 1,215 | 1,3525 | 1,49 |
+
+Ces bornes de 0,94 à 1,49 kg/h viennent de la [fiche officielle du Whisper 7](https://fra.ravelligroup.it/produit/whisper-7/) et de son [manuel](https://fra.ravelligroup.it/wp-content/uploads/01_product_documents/Whisper%207%20(10004CR01)/5.1-Manuale_Whisper_7_FR.pdf). Ravelli précise que les valeurs sont indicatives et varient notamment avec les granulés utilisés.
+
+Chaque mesure est appliquée jusqu’à la suivante, avec un intervalle limité au mois, à la saison et à l’instant présent. L’intervalle compté est plafonné à **5 minutes**, ou à deux fois `POLL_INTERVAL` si cette valeur est plus grande. Au-delà, l’excédent est placé dans `unestimated_seconds` au lieu d’être inventé. Une puissance absente ou hors niveaux 1–5 est également signalée dans `unestimated_seconds` et exclue des kg et sacs estimés.
+
+La rétention quotidienne conserve un point toutes les 5 minutes pour les jours terminés : le calcul reste compatible avec ces points, mais l’estimation des jours anciens est moins précise que celle du jour courant. Les valeurs affichées sont arrondies ; l’API conserve aussi les secondes estimées et non estimées pour rendre les limites visibles.
 
 ## Plan de chauffage
 
@@ -245,7 +268,7 @@ Les tests utilisent les réponses anonymisées du module et un faux serveur HTTP
 ## Limites du MVP
 
 - compatible uniquement avec `model 8` ;
-- pas de rétention automatique des mesures ;
+- estimation des sacs théorique, sans mesure du niveau de trémie ni comptage automatique des sacs réels ;
 - pas d’écriture des six programmes internes du module ;
 - registres non documentés ignorés ;
 - alarme et flamme à considérer avec les réserves indiquées dans [docs/module-model8.md](docs/module-model8.md).

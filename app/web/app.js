@@ -37,6 +37,8 @@ const errorNames = {
   "end must be later than start": "L’heure de fin doit être postérieure à l’heure de début.",
   "weekdays must be a non-empty list": "Sélectionnez au moins un jour.",
   "temperature is outside allowed bounds": "La température est hors des limites autorisées.",
+  "season must be an integer": "La saison doit être une année valide.",
+  "season must be an integer between 2000 and 2100": "La saison doit être comprise entre 2000 et 2100.",
 };
 const finalCommandStatuses = new Set(["applied", "failed", "rejected", "blocked", "unknown"]);
 
@@ -49,6 +51,8 @@ let historyInProgress = false;
 let historyMeasurements = [];
 let historyPeriod = "day";
 let historyResizeFrame = null;
+let pelletInProgress = false;
+let pelletSeason = null;
 let setpointTarget = null;
 let setpointDirty = false;
 let setpointSending = false;
@@ -93,6 +97,22 @@ function formatTemperature(value) {
 function formatDate(value) {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? "Non disponible" : date.toLocaleString("fr-FR");
+}
+
+function formatNumber(value, maximumFractionDigits = 2) {
+  return typeof value === "number" && Number.isFinite(value)
+    ? value.toLocaleString("fr-FR", { maximumFractionDigits })
+    : "--";
+}
+
+function formatOperatingTime(seconds) {
+  if (typeof seconds !== "number" || !Number.isFinite(seconds)) {
+    return "--";
+  }
+  if (seconds > 0 && seconds < 3600) {
+    return `${formatNumber(seconds / 60, 0)} min`;
+  }
+  return `${formatNumber(seconds / 3600, 1)} h`;
 }
 
 function showMessage(text, kind = "error") {
@@ -693,6 +713,102 @@ async function loadHistory() {
   }
 }
 
+function renderPelletSeasonOptions(availableSeasons, selectedSeason) {
+  const selector = byId("pellet-season");
+  const values = availableSeasons.map(String);
+  const currentValues = [...selector.options].map((option) => option.value);
+  if (currentValues.join(",") !== values.join(",")) {
+    selector.replaceChildren();
+    for (const year of values) {
+      const option = document.createElement("option");
+      option.value = year;
+      option.textContent = `Saison ${year}-${Number(year) + 1}`;
+      selector.appendChild(option);
+    }
+  }
+  selector.value = String(selectedSeason);
+}
+
+function renderPelletUsage(payload) {
+  pelletSeason = payload.season;
+  renderPelletSeasonOptions(payload.available_seasons, payload.season);
+  byId("pellet-season-summary").textContent = `Saison ${payload.season_label} · 1er septembre → 31 août`;
+  const rates = Object.values(payload.power_rates_kg_h).map(Number);
+  byId("pellet-assumptions").textContent = `Sacs de ${formatNumber(payload.sack_kg, 1)} kg · consommation interpolée de ${formatNumber(Math.min(...rates), 2)} à ${formatNumber(Math.max(...rates), 2)} kg/h sur les niveaux 1 à 5 · saison du 1er septembre au 31 août.`;
+
+  const body = byId("pellet-usage-body");
+  body.replaceChildren();
+  for (const month of payload.months) {
+    const row = document.createElement("tr");
+    const label = document.createElement("th");
+    label.setAttribute("scope", "row");
+    label.textContent = month.label;
+    row.appendChild(label);
+    for (const value of [
+      formatOperatingTime(month.operating_seconds),
+      formatNumber(month.estimated_kg, 3),
+      formatNumber(month.theoretical_sacks, 3),
+    ]) {
+      const cell = document.createElement("td");
+      cell.textContent = value;
+      row.appendChild(cell);
+    }
+    body.appendChild(row);
+  }
+
+  byId("pellet-total-label").textContent = `Total ${payload.season_label}`;
+  byId("pellet-total-time").textContent = formatOperatingTime(payload.total.operating_seconds);
+  byId("pellet-total-kg").textContent = formatNumber(payload.total.estimated_kg, 3);
+  byId("pellet-total-sacks").textContent = formatNumber(payload.total.theoretical_sacks, 3);
+  byId("pellet-empty").hidden = payload.total.operating_seconds > 0;
+
+  const warning = byId("pellet-data-warning");
+  if (payload.total.unestimated_seconds > 0) {
+    warning.textContent = `Temps non estimé : ${formatOperatingTime(payload.total.unestimated_seconds)} (puissance absente ou invalide, ou interruption au-delà de ${formatNumber(payload.max_gap_seconds / 60, 1)} min). Ce temps n’est pas inclus dans les totaux.`;
+    warning.hidden = false;
+  } else {
+    warning.textContent = "";
+    warning.hidden = true;
+  }
+}
+
+async function loadPelletUsage() {
+  if (pelletInProgress) {
+    return;
+  }
+  pelletInProgress = true;
+  const button = byId("refresh-pellets");
+  const selector = byId("pellet-season");
+  const error = byId("pellet-error");
+  const requested = selector.value || (pelletSeason === null ? "" : String(pelletSeason));
+  const seasonChanged = requested !== "" && Number(requested) !== pelletSeason;
+  button.disabled = true;
+  selector.disabled = true;
+  error.hidden = true;
+  byId("pellet-season-summary").textContent = "Chargement de la saison…";
+  if (seasonChanged) {
+    byId("pellet-usage-body").replaceChildren();
+    byId("pellet-empty").hidden = true;
+    byId("pellet-data-warning").hidden = true;
+    for (const id of ["pellet-total-time", "pellet-total-kg", "pellet-total-sacks"]) {
+      byId(id).textContent = "--";
+    }
+  }
+  try {
+    const query = requested === "" ? "" : `?season=${encodeURIComponent(requested)}`;
+    const payload = await api(`/api/v1/pellet-usage${query}`);
+    renderPelletUsage(payload);
+  } catch (requestError) {
+    error.textContent = requestError.message;
+    error.hidden = false;
+    byId("pellet-season-summary").textContent = "Chargement impossible.";
+  } finally {
+    button.disabled = false;
+    selector.disabled = false;
+    pelletInProgress = false;
+  }
+}
+
 function selectTab(name, focus = false) {
   activeTab = name;
   for (const tab of document.querySelectorAll("[data-tab]")) {
@@ -703,7 +819,7 @@ function selectTab(name, focus = false) {
       tab.focus();
     }
   }
-  for (const panel of ["dashboard", "history", "schedules"]) {
+  for (const panel of ["dashboard", "history", "pellets", "schedules"]) {
     byId(panel).hidden = panel !== name;
   }
   if (name === "schedules") {
@@ -711,6 +827,8 @@ function selectTab(name, focus = false) {
   } else if (name === "history") {
     renderHistory();
     loadHistory();
+  } else if (name === "pellets") {
+    loadPelletUsage();
   }
 }
 
@@ -731,6 +849,8 @@ for (const [index, tab] of tabs.entries()) {
 byId("refresh").addEventListener("click", refreshDashboard);
 byId("refresh-history").addEventListener("click", loadHistory);
 byId("history-period").addEventListener("change", loadHistory);
+byId("refresh-pellets").addEventListener("click", loadPelletUsage);
+byId("pellet-season").addEventListener("change", loadPelletUsage);
 byId("schedule-form").addEventListener("submit", createSchedule);
 byId("schedule-list").addEventListener("click", deleteSchedule);
 byId("setpoint-minus").addEventListener("click", () => changeSetpoint(-1));
@@ -772,6 +892,9 @@ document.addEventListener("visibilitychange", () => {
     if (activeTab === "history") {
       loadHistory();
     }
+    if (activeTab === "pellets") {
+      loadPelletUsage();
+    }
   }
 });
 
@@ -782,5 +905,8 @@ window.setInterval(() => {
   loadConfig();
   if (activeTab === "history") {
     loadHistory();
+  }
+  if (activeTab === "pellets") {
+    loadPelletUsage();
   }
 }, 30000);

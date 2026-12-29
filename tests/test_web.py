@@ -32,12 +32,21 @@ class WebTests(unittest.TestCase):
         self.assertEqual(len(self.parser.ids), len(set(self.parser.ids)))
         references = set(re.findall(r'byId\("([^"]+)"\)', self.javascript))
         self.assertFalse(references - set(self.parser.ids))
-        self.assertTrue({"dashboard", "history", "schedules"}.issubset(self.parser.ids))
+        self.assertTrue({"dashboard", "history", "pellets", "schedules"}.issubset(self.parser.ids))
 
     def test_tab_controls_reference_existing_panels(self) -> None:
         controls = re.findall(r'id="tab-[^"]+"[^>]*aria-controls="([^"]+)"', self.html)
-        self.assertCountEqual(controls, ["dashboard", "history", "schedules"])
+        self.assertCountEqual(controls, ["dashboard", "history", "pellets", "schedules"])
         self.assertTrue(set(controls).issubset(self.parser.ids))
+
+    def test_pellet_tab_documents_theoretical_estimate_and_manual_sacks(self) -> None:
+        self.assertIn('id="pellet-season"', self.html)
+        self.assertIn('id="pellet-usage-body"', self.html)
+        self.assertIn("Estimation théorique, pas une mesure de consommation.", self.html)
+        self.assertIn("notés manuellement", self.html)
+        self.assertIn("ne sont ni détectés ni déduits automatiquement", self.html)
+        self.assertIn('api(`/api/v1/pellet-usage${query}`)', self.javascript)
+        self.assertIn("loadPelletUsage", self.javascript)
 
     def test_history_period_filter_defaults_to_day(self) -> None:
         match = re.search(r'<select id="history-period">(.*?)</select>', self.html, re.DOTALL)

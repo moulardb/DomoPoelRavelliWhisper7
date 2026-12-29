@@ -37,6 +37,34 @@ class DatabaseTests(unittest.TestCase):
         self.assertIsInstance(latest["raw_json"], dict)
         self.assertEqual(len(self.database.list_measurements()), 1)
 
+    def test_pellet_measurements_include_one_previous_and_lean_fields(self) -> None:
+        timestamps = [
+            "2026-08-31T23:58:00+00:00",
+            "2026-08-31T23:59:00+00:00",
+            "2026-09-01T00:00:00+00:00",
+            "2026-09-01T00:05:00+00:00",
+            "2026-09-02T00:00:00+00:00",
+        ]
+        for captured_at in timestamps:
+            self.database.insert_measurement(self.record(captured_at))
+
+        rows = self.database.list_pellet_measurements(
+            "2026-09-01T00:00:00+00:00",
+            "2026-09-02T00:00:00+00:00",
+        )
+        self.assertEqual(
+            [row["captured_at"] for row in rows],
+            timestamps[1:4],
+        )
+        self.assertEqual(
+            set(rows[0]),
+            {"id", "captured_at", "status", "power", "alarm_code", "alarm_text"},
+        )
+        self.assertEqual(
+            self.database.pellet_measurement_range(),
+            (timestamps[0], timestamps[-1]),
+        )
+
     def test_auto_vacuum_is_enabled(self) -> None:
         with self.database._connect() as connection:
             mode = connection.execute("PRAGMA auto_vacuum").fetchone()[0]

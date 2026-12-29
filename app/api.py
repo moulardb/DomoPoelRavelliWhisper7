@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, urlsplit
 from .config import Config, SETPOINT_MAX, SETPOINT_MIN
 from .db import Database
 from .history import period_bounds
+from .pellets import build_pellet_report
 
 
 WEB_ROOT = Path(__file__).resolve().parent / "web"
@@ -106,6 +107,23 @@ def create_server(config: Config, database: Database, host: str | None = None, p
                                 "end": end,
                             },
                         )
+                elif parsed.path == "/api/v1/pellet-usage":
+                    season_value = query.get("season", [None])[0]
+                    season = None
+                    if season_value is not None:
+                        try:
+                            season = int(season_value)
+                        except ValueError:
+                            raise ValueError("season must be an integer") from None
+                    self._send(
+                        200,
+                        build_pellet_report(
+                            database,
+                            config.timezone,
+                            config.poll_interval,
+                            season,
+                        ),
+                    )
                 elif parsed.path == "/api/v1/alarms":
                     active = query.get("active", ["false"])[0].lower() in {"1", "true", "yes"}
                     self._send(200, {"alarms": database.list_alarms(active, self._limit(query))})
