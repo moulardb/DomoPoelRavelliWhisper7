@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 
 from .api import serve_api
 from .collector import Collector
@@ -31,6 +32,15 @@ def main() -> None:
     collector = Collector(config, database, client, notifier)
     if config.mode == "once":
         collector.poll_once()
+        return
+    if config.mode == "both":
+        thread = threading.Thread(target=collector.run_forever, name="collector", daemon=True)
+        thread.start()
+        try:
+            serve_api(config, database)
+        finally:
+            collector.stop()
+            thread.join(timeout=5)
         return
     try:
         collector.run_forever()
