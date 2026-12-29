@@ -1,0 +1,129 @@
+from __future__ import annotations
+
+import copy
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+
+from app.collector import Collector
+from app.db import Database
+
+from tests.helpers import FakeClient, FakeNotifier, make_config
+
+
+class CollectorTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.db_path = Path(self.temporary.name) / "domopoel.db"
+        self.database = Database(self.db_path)
+        self.client = FakeClient()
+        self.notifier = FakeNotifier()
+        self.now = datetime(2026, 12, 21, 19, 21, tzinfo=timezone.utc)
+
+    def tearDown(self) -> None:
+        self.temporary.cleanup()
+
+    def collector(self, **overrides) -> Collector:
+        config = make_config(self.db_path, **overrides)
+        return Collector(config, self.database, self.client, self.notifier, lambda: self.now)
+
+    def test_poll_stores_measurement_without_writing(self) -> None:
+        record = self.collector().poll_once()
+        self.assertIsNotNone(record)
+        latest = self.database.latest_measurement()
+        self.assertEqual(latest["ambient_temperature"], 18.0)
+        self.assertEqual(latest["setpoint"], 21)
+        self.assertEqual(self.client.writes, [])
+
+    def test_stove_alarm_is_deduplicated_and_cleared(self) -> None:
+        collector = self.collector()
+        self.client.payload["params"] = [[key, 7 if key == 3 else value] for key, value in self.client.payload["params"]]
+        self.client.payload["alr"] = "AL7"
+        collector.poll_once()
+        collector.poll_once()
+        active = self.database.list_alarms(active_only=True)
+        self.assertEqual(len(active), 1)
+        self.assertEqual(active[0]["source"], "stove")
+        self.client.payload["params"] = [[key, 0 if key == 3 else value] for key, value in self.client.payload["params"]]
+        self.client.payload["alr"] = ""
+        collector.poll_once()
+        self.assertEqual(self.database.list_alarms(active_only=True), [])
+        self.assertTrue(any(call["title"] == "Alarme terminée" for call in self.notifier.calls))
+
+    def test_communication_failure_is_deduplicated_and_recovers(self) -> None:
+        collector = self.collector()
+        self.client.fail_reads = True
+        self.assertIsNone(collector.poll_once())
+        self.assertIsNone(collector.poll_once())
+        active = self.database.list_alarms(active_only=True)
+        self.assertEqual(len(active), 1)
+        self.assertEqual(active[0]["source"], "communication")
+        self.client.fail_reads = False
+        collector.poll_once()
+        self.assertEqual(self.database.list_alarms(active_only=True), [])
+
+    def test_manual_setpoint_is_applied_once_when_enabled(self) -> None:
+        collector = self.collector(allow_writes=True)
+        command_id = self.database.create_command("setpoint", {"temperature": 19})
+        collector.poll_once()
+        collector.poll_once()
+        self.assertEqual(self.client.writes, [(50, 19)])
+        self.assertEqual(self.database.list_commands()[0]["status"], "applied")
+        self.assertEqual(self.database.list_commands()[0]["id"], command_id)
+
+    def test_alarm_blocks_setpoint(self) -> None:
+        collector = self.collector(allow_writes=True)
+        self.client.payload["params"] = [[key, 7 if key == 3 else value] for key, value in self.client.payload["params"]]
+        self.client.payload["alr"] = "AL7"
+        self.database.create_command("setpoint", {"temperature": 19})
+        collector.poll_once()
+        self.assertEqual(self.client.writes, [])
+        self.assertEqual(self.database.list_commands()[0]["status"], "rejected")
+
+    def test_missing_alarm_register_blocks_setpoint(self) -> None:
+        collector = self.collector(allow_writes=True)
+        self.client.payload["params"] = [item for item in self.client.payload["params"] if item[0] != 3]
+        self.database.create_command("setpoint", {"temperature": 19})
+        collector.poll_once()
+        self.assertEqual(self.client.writes, [])
+        command = self.database.list_commands()[0]
+        self.assertEqual(command["status"], "rejected")
+        self.assertEqual(command["response"], "alarm_register_unread")
+
+    def test_interrupted_command_is_not_retried(self) -> None:
+        collector = self.collector(allow_writes=True)
+        command_id = self.database.create_command("setpoint", {"temperature": 19})
+        self.database.update_command(command_id, "sending", "write_started")
+        collector.poll_once()
+        self.assertEqual(self.client.writes, [])
+        self.assertEqual(self.database.list_commands()[0]["status"], "unknown")
+
+    def test_failed_write_is_not_retried(self) -> None:
+        collector = self.collector(allow_writes=True)
+        self.client.fail_write = True
+        self.database.create_command("setpoint", {"temperature": 19})
+        collector.poll_once()
+        self.client.fail_write = False
+        collector.poll_once()
+        self.assertEqual(self.client.writes, [(50, 19)])
+        self.assertEqual(self.database.list_commands()[0]["status"], "unknown")
+
+    def test_active_schedule_is_applied_only_once(self) -> None:
+        collector = self.collector(allow_writes=True, scheduler_enabled=True)
+        self.database.create_schedule("Soir", [1], 19 * 60, 21 * 60, 22, 0)
+        collector.poll_once()
+        collector.poll_once()
+        self.assertEqual(self.client.writes, [(50, 22)])
+        self.assertEqual(len(self.database.list_commands()), 1)
+
+    def test_schedule_is_inactive_when_scheduler_is_disabled(self) -> None:
+        collector = self.collector(allow_writes=True, scheduler_enabled=False)
+        self.database.create_schedule("Soir", [1], 19 * 60, 21 * 60, 22, 0)
+        collector.poll_once()
+        self.assertEqual(self.client.writes, [])
+        self.assertEqual(self.database.list_commands(), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

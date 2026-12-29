@@ -1,0 +1,115 @@
+from __future__ import annotations
+
+import json
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+from app.api import create_server
+from app.db import Database
+from app.models import StoveState, measurement_record
+
+from tests.helpers import fixture, make_config
+
+
+class ApiTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.db_path = Path(self.temporary.name) / "domopoel.db"
+        self.database = Database(self.db_path)
+        self.server = None
+        self.thread = None
+
+    def tearDown(self) -> None:
+        if self.server:
+            self.server.shutdown()
+            self.server.server_close()
+            self.thread.join(timeout=2)
+        self.temporary.cleanup()
+
+    def start(self, **overrides) -> None:
+        config = make_config(self.db_path, **overrides)
+        self.server = create_server(config, self.database, "127.0.0.1", 0)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.base = f"http://127.0.0.1:{self.server.server_port}"
+
+    def request(self, method: str, path: str, payload: dict | None = None, token: str | None = "test-token"):
+        data = json.dumps(payload).encode("utf-8") if payload is not None else None
+        headers = {"Content-Type": "application/json"}
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        request = Request(self.base + path, data=data, headers=headers, method=method)
+        try:
+            with urlopen(request, timeout=2) as response:
+                raw = response.read()
+                return response.status, json.loads(raw) if raw else None
+        except HTTPError as error:
+            raw = error.read()
+            return error.code, json.loads(raw) if raw else None
+
+    def test_health_is_public_and_other_routes_require_auth(self) -> None:
+        self.start()
+        self.assertEqual(self.request("GET", "/api/v1/health", token=None), (200, {"status": "ok"}))
+        status, _ = self.request("GET", "/api/v1/state", token=None)
+        self.assertEqual(status, 401)
+        status, _ = self.request("GET", "/api/v1/state")
+        self.assertEqual(status, 404)
+
+    def test_setpoint_is_rejected_when_writes_are_disabled(self) -> None:
+        self.start(allow_writes=False)
+        status, payload = self.request("POST", "/api/v1/setpoint", {"temperature": 21})
+        self.assertEqual(status, 403)
+        self.assertEqual(payload["error"], "writes_disabled")
+        self.assertEqual(self.database.list_commands(), [])
+
+    def test_setpoint_creates_a_pending_command_when_enabled(self) -> None:
+        self.start(allow_writes=True)
+        status, payload = self.request("POST", "/api/v1/setpoint", {"temperature": 21})
+        self.assertEqual(status, 202)
+        self.assertEqual(payload["status"], "pending")
+        command = self.database.list_commands()[0]
+        self.assertEqual(command["payload"]["temperature"], 21)
+        self.assertEqual(command["status"], "pending")
+
+    def test_schedule_validation_and_crud(self) -> None:
+        self.start()
+        invalid = {
+            "name": "Matin",
+            "weekdays": [1],
+            "start": "08:00",
+            "end": "07:00",
+            "temperature": 21,
+        }
+        status, _ = self.request("POST", "/api/v1/schedules", invalid)
+        self.assertEqual(status, 400)
+        valid = {**invalid, "end": "09:00", "priority": 10}
+        status, payload = self.request("POST", "/api/v1/schedules", valid)
+        self.assertEqual(status, 201)
+        status, payload = self.request("GET", "/api/v1/schedules")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["schedules"][0]["start"], "08:00")
+        self.assertEqual(payload["schedules"][0]["end"], "09:00")
+        schedule_id = payload["schedules"][0]["id"]
+        status, _ = self.request("DELETE", f"/api/v1/schedules/{schedule_id}")
+        self.assertEqual(status, 204)
+        self.assertEqual(self.database.list_schedules(), [])
+
+    def test_state_and_history_are_returned(self) -> None:
+        self.start()
+        state = StoveState.from_payload(fixture("model8_category2.json"))
+        record = measurement_record(state, fixture("model8_status.json"), "2026-12-21T19:21:00+00:00")
+        self.database.insert_measurement(record)
+        status, payload = self.request("GET", "/api/v1/state")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["ambient_temperature"], 18.0)
+        status, payload = self.request("GET", "/api/v1/measurements?limit=10")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(payload["measurements"]), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

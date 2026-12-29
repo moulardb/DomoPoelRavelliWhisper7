@@ -1,0 +1,81 @@
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+
+def _boolean(name: str, default: bool = False) -> bool:
+    value = os.getenv(name)
+    if value is None:
+        return default
+    normalized = value.strip().lower()
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off"}:
+        return False
+    raise ValueError(f"{name} must be a boolean")
+
+
+@dataclass(frozen=True, slots=True)
+class Config:
+    mode: str
+    stove_host: str
+    db_path: Path
+    poll_interval: float
+    request_timeout: float
+    api_host: str
+    api_port: int
+    api_token: str
+    allow_writes: bool
+    scheduler_enabled: bool
+    setpoint_min: int
+    setpoint_max: int
+    ntfy_base_url: str | None
+    ntfy_topic: str
+    ntfy_token: str | None
+    timezone: ZoneInfo
+
+    @classmethod
+    def from_env(cls) -> "Config":
+        mode = os.getenv("DOMOPOEL_MODE", "collector").strip().lower()
+        if mode not in {"collector", "api", "once"}:
+            raise ValueError("DOMOPOEL_MODE must be collector, api or once")
+        stove_host = os.getenv("STOVE_HOST", "127.0.0.1").strip()
+        if not stove_host:
+            raise ValueError("STOVE_HOST is required")
+        poll_interval = float(os.getenv("POLL_INTERVAL", "30"))
+        request_timeout = float(os.getenv("REQUEST_TIMEOUT", "5"))
+        api_port = int(os.getenv("API_PORT", "8080"))
+        setpoint_min = int(os.getenv("SETPOINT_MIN", "5"))
+        setpoint_max = int(os.getenv("SETPOINT_MAX", "40"))
+        if poll_interval <= 0 or request_timeout <= 0:
+            raise ValueError("polling and timeout values must be positive")
+        if not 1 <= api_port <= 65535:
+            raise ValueError("API_PORT is invalid")
+        if not 5 <= setpoint_min <= setpoint_max <= 40:
+            raise ValueError("setpoint bounds must be within 5..40")
+        api_token = os.getenv("API_TOKEN", "")
+        if mode == "api" and not api_token:
+            raise ValueError("API_TOKEN is required in api mode")
+        ntfy_base_url = os.getenv("NTFY_BASE_URL", "").strip() or None
+        ntfy_token = os.getenv("NTFY_TOKEN", "").strip() or None
+        return cls(
+            mode=mode,
+            stove_host=stove_host,
+            db_path=Path(os.getenv("DB_PATH", "/data/domopoel.db")),
+            poll_interval=poll_interval,
+            request_timeout=request_timeout,
+            api_host=os.getenv("API_HOST", "127.0.0.1"),
+            api_port=api_port,
+            api_token=api_token,
+            allow_writes=_boolean("ALLOW_WRITES"),
+            scheduler_enabled=_boolean("SCHEDULER_ENABLED"),
+            setpoint_min=setpoint_min,
+            setpoint_max=setpoint_max,
+            ntfy_base_url=ntfy_base_url,
+            ntfy_topic=os.getenv("NTFY_TOPIC", "domopoel-alerts"),
+            ntfy_token=ntfy_token,
+            timezone=ZoneInfo(os.getenv("TZ", "Europe/Paris")),
+        )
