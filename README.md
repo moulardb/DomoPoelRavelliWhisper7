@@ -106,9 +106,13 @@ La réponse `202` signifie que la commande est en attente, pas que le poêle l�
 
 ## Interface web
 
-La page `/` affiche un état global (`OK` si la mesure et les alarmes sont accessibles et qu’aucune alarme n’est active, `KO` sinon), la température ambiante, la consigne, la dernière mesure et les alarmes actives. Elle s’actualise toutes les 30 secondes. L’onglet **Planifications** permet de créer, consulter et supprimer des plages de consigne.
+La page `/` affiche un état global (`OK` si la mesure et les alarmes sont accessibles et qu’aucune alarme n’est active, `KO` sinon), la température ambiante, la consigne, la dernière mesure et les alarmes actives. Une flamme indique le fonctionnement du poêle ; une icône d’alarme la remplace et reste prioritaire lorsqu’une alarme est active. Elle s’actualise toutes les 30 secondes.
 
-L’utilisateur est toujours `admin` ; le mot de passe est lu depuis `WEB_PASSWORD`. L’interface utilise uniquement des fichiers locaux, sans CDN ni dépendance JavaScript, et adapte son affichage aux écrans mobiles.
+L’onglet **Historique** trace la température ambiante et la consigne sur 100, 500 ou 1000 mesures. L’onglet **Planifications** permet de créer, consulter et supprimer des plages de consigne.
+
+Lorsque `ALLOW_WRITES=true`, les boutons `+` et `−` préparent une nouvelle consigne. Une confirmation devient disponible après 3 secondes, puis l’interface suit la commande dans `/api/v1/commands` : une réponse `202` est seulement une demande en attente, un envoi n’est annoncé qu’au statut `sending` et une application qu’au statut `applied`. Les commandes restent désactivées en cas d’alarme ou de mesure invalide, en plus des sécurités du collecteur.
+
+L’utilisateur est toujours `admin` ; le mot de passe est lu depuis `WEB_PASSWORD`. Le bouton **Déconnexion** change le realm Basic pour demander une nouvelle authentification et affiche `/logged-out`. Selon le navigateur, fermer l’onglet reste nécessaire pour effacer les identifiants Basic mis en cache. L’interface utilise uniquement des fichiers locaux, sans CDN ni dépendance JavaScript, et adapte son affichage aux écrans mobiles.
 
 Basic ne chiffre pas les identifiants : utiliser l’interface uniquement en local ou dans un tunnel privé chiffré comme Tailscale. Ne pas ouvrir de redirection de port sur la box.
 

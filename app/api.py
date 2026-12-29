@@ -6,6 +6,8 @@ import hmac
 import json
 import logging
 import re
+import secrets
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -21,6 +23,7 @@ WEB_FILES = {
     "/index.html": ("index.html", "text/html; charset=utf-8"),
     "/styles.css": ("styles.css", "text/css; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/logged-out": ("logged-out.html", "text/html; charset=utf-8"),
 }
 
 
@@ -57,6 +60,8 @@ def create_server(config: Config, database: Database, host: str | None = None, p
         route: ((WEB_ROOT / filename).read_bytes(), content_type)
         for route, (filename, content_type) in WEB_FILES.items()
     }
+    auth_realm = "domopoel"
+    realm_lock = threading.Lock()
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "domopoel"
@@ -65,6 +70,10 @@ def create_server(config: Config, database: Database, host: str | None = None, p
             parsed = urlsplit(self.path)
             if parsed.path == "/api/v1/health":
                 self._send(200, {"status": "ok"})
+                return
+            if parsed.path == "/logged-out":
+                body, content_type = web_files[parsed.path]
+                self._send(200, body, content_type)
                 return
             if parsed.path in web_files:
                 if not self._basic_authorized():
@@ -109,6 +118,12 @@ def create_server(config: Config, database: Database, host: str | None = None, p
 
         def do_POST(self) -> None:
             parsed = urlsplit(self.path)
+            if parsed.path == "/logout":
+                if not self._basic_authorized():
+                    self._unauthorized()
+                    return
+                self._logout()
+                return
             if not self._authorized():
                 self._unauthorized()
                 return
@@ -228,6 +243,12 @@ def create_server(config: Config, database: Database, host: str | None = None, p
             )
             return username_ok and password_ok
 
+        def _logout(self) -> None:
+            nonlocal auth_realm
+            with realm_lock:
+                auth_realm = f"domopoel-{secrets.token_urlsafe(8)}"
+            self._send(204, None)
+
         def _unauthorized(self) -> None:
             self._send(401, {"error": "unauthorized"}, authenticate=True)
 
@@ -257,7 +278,9 @@ def create_server(config: Config, database: Database, host: str | None = None, p
                 "img-src 'self' data:; script-src 'self'; style-src 'self'",
             )
             if authenticate:
-                self.send_header("WWW-Authenticate", 'Basic realm="domopoel", charset="UTF-8"')
+                with realm_lock:
+                    realm = auth_realm
+                self.send_header("WWW-Authenticate", f'Basic realm="{realm}", charset="UTF-8"')
             if body:
                 self.send_header("Content-Type", content_type)
             self.end_headers()

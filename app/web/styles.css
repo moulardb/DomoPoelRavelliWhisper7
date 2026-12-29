@@ -29,7 +29,8 @@ body {
 }
 
 button,
-input {
+input,
+select {
   font: inherit;
 }
 
@@ -74,6 +75,26 @@ button:disabled {
   font-size: clamp(1.55rem, 4vw, 2.15rem);
 }
 
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.logout-button {
+  min-height: 2.75rem;
+  border: 1px solid #6f7d86;
+  border-radius: 0.65rem;
+  background: transparent;
+  color: #ffffff;
+  padding: 0.55rem 0.8rem;
+  font-weight: 700;
+}
+
+.logout-button:hover {
+  background: #263943;
+}
+
 .eyebrow {
   color: #f3b28f;
   font-size: 0.75rem;
@@ -92,11 +113,25 @@ button:disabled {
   font-weight: 800;
 }
 
-.status-dot {
-  width: 0.65rem;
-  height: 0.65rem;
-  border-radius: 50%;
-  background: currentColor;
+.status-icon {
+  width: 1.2rem;
+  height: 1.2rem;
+  flex: 0 0 auto;
+}
+
+.status-icon-flame {
+  color: #e56f28;
+}
+
+.status-icon-alarm {
+  color: var(--danger);
+}
+
+.svg-sprite {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
 }
 
 .status-ok {
@@ -141,7 +176,10 @@ button:disabled {
 
 .tab:focus-visible,
 .button:focus-visible,
-input:focus-visible {
+.logout-button:focus-visible,
+.setpoint-step:focus-visible,
+input:focus-visible,
+select:focus-visible {
   outline: 3px solid #e8a37f;
   outline-offset: 3px;
 }
@@ -424,6 +462,167 @@ input:focus-visible {
   text-align: center;
 }
 
+.setpoint-editor {
+  display: grid;
+  grid-template-columns: 3rem minmax(5rem, 1fr) 3rem;
+  align-items: center;
+  gap: 0.65rem;
+  margin: 1rem 0 0.75rem;
+}
+
+.setpoint-step {
+  width: 3rem;
+  height: 3rem;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: #f4f7f8;
+  color: var(--accent-dark);
+  font-size: 1.65rem;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.setpoint-step:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: #fff3ed;
+}
+
+.setpoint-target {
+  color: var(--text);
+  font-size: 1.35rem;
+  font-weight: 800;
+  text-align: center;
+}
+
+.setpoint-review {
+  width: 100%;
+}
+
+.setpoint-note {
+  margin-bottom: 0;
+  font-size: 0.85rem;
+}
+
+.setpoint-feedback {
+  border-radius: 0.55rem;
+  margin: 0.75rem 0 0;
+  padding: 0.65rem;
+  font-size: 0.9rem;
+  font-weight: 650;
+}
+
+.setpoint-feedback:empty {
+  display: none;
+}
+
+.feedback-pending {
+  background: var(--pending-background);
+  color: var(--pending);
+}
+
+.feedback-success {
+  background: var(--ok-background);
+  color: var(--ok);
+}
+
+.feedback-error {
+  background: var(--danger-background);
+  color: var(--danger);
+}
+
+.confirm-dialog {
+  width: min(calc(100% - 2rem), 30rem);
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  color: var(--text);
+  padding: 1.5rem;
+  box-shadow: 0 20px 60px rgb(23 36 45 / 25%);
+}
+
+.confirm-dialog::backdrop {
+  background: rgb(23 36 45 / 65%);
+}
+
+.confirm-dialog h2 {
+  margin-top: 0;
+}
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.75rem;
+  margin-top: 1.25rem;
+}
+
+.history-card {
+  min-width: 0;
+}
+
+.history-toolbar {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.history-limit {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.history-limit select {
+  min-height: 2.75rem;
+  border: 1px solid #b8c3ca;
+  border-radius: 0.55rem;
+  background: #ffffff;
+  color: var(--text);
+  padding: 0.45rem 0.65rem;
+}
+
+.chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.85rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.legend-line {
+  display: inline-block;
+  width: 1.5rem;
+  height: 0.2rem;
+  border-radius: 999px;
+}
+
+.legend-ambient {
+  background: #2478a5;
+}
+
+.legend-setpoint {
+  background: #b94f1d;
+}
+
+.chart-container {
+  width: 100%;
+  min-height: 20rem;
+}
+
+#history-chart {
+  display: block;
+  max-width: 100%;
+}
+
 .footer {
   color: var(--muted);
   font-size: 0.85rem;
@@ -440,13 +639,25 @@ input:focus-visible {
     min-height: 6rem;
   }
 
+  .header-actions {
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 0.45rem;
+  }
+
   .tabs {
     width: 100%;
   }
 
   .tab {
     flex: 1;
-    padding-inline: 0.5rem;
+    padding-inline: 0.35rem;
+    font-size: 0.9rem;
+  }
+
+  .history-toolbar {
+    align-items: flex-start;
+    flex-direction: column;
   }
 
   .main-content {
@@ -483,6 +694,24 @@ input:focus-visible {
   .status {
     min-width: auto;
     padding-inline: 0.75rem;
+  }
+
+  .logout-button {
+    min-height: 2.5rem;
+    padding: 0.4rem 0.6rem;
+    font-size: 0.8rem;
+  }
+
+  .tab {
+    font-size: 0.78rem;
+  }
+
+  .dialog-actions {
+    flex-direction: column-reverse;
+  }
+
+  .dialog-actions .button {
+    width: 100%;
   }
 
   .metrics {
