@@ -1,4 +1,4 @@
-# domopoel
+# DomoPoelRavelliWhisper7
 
 Domotisation locale d’un poêle à granulés Ravelli Whisper 7 avec module Smart Wi‑Fi/WiNET **model 8 — KTR-AIR BLDC**, firmware 0.51.
 
