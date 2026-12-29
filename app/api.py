@@ -1,15 +1,27 @@
 from __future__ import annotations
 
+import base64
+import binascii
 import hmac
 import json
 import logging
 import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from .config import Config
 from .db import Database
+
+
+WEB_ROOT = Path(__file__).resolve().parent / "web"
+WEB_FILES = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/index.html": ("index.html", "text/html; charset=utf-8"),
+    "/styles.css": ("styles.css", "text/css; charset=utf-8"),
+    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+}
 
 
 class ApiHttpServer(ThreadingHTTPServer):
@@ -41,6 +53,11 @@ def _schedule(item: dict[str, Any]) -> dict[str, Any]:
 
 
 def create_server(config: Config, database: Database, host: str | None = None, port: int | None = None) -> ApiHttpServer:
+    web_files = {
+        route: ((WEB_ROOT / filename).read_bytes(), content_type)
+        for route, (filename, content_type) in WEB_FILES.items()
+    }
+
     class Handler(BaseHTTPRequestHandler):
         server_version = "domopoel"
 
@@ -49,8 +66,15 @@ def create_server(config: Config, database: Database, host: str | None = None, p
             if parsed.path == "/api/v1/health":
                 self._send(200, {"status": "ok"})
                 return
+            if parsed.path in web_files:
+                if not self._basic_authorized():
+                    self._unauthorized()
+                    return
+                body, content_type = web_files[parsed.path]
+                self._send(200, body, content_type)
+                return
             if not self._authorized():
-                self._send(401, {"error": "unauthorized"})
+                self._unauthorized()
                 return
             query = parse_qs(parsed.query)
             try:
@@ -86,7 +110,7 @@ def create_server(config: Config, database: Database, host: str | None = None, p
         def do_POST(self) -> None:
             parsed = urlsplit(self.path)
             if not self._authorized():
-                self._send(401, {"error": "unauthorized"})
+                self._unauthorized()
                 return
             try:
                 payload = self._json_body()
@@ -102,7 +126,7 @@ def create_server(config: Config, database: Database, host: str | None = None, p
         def do_DELETE(self) -> None:
             parsed = urlsplit(self.path)
             if not self._authorized():
-                self._send(401, {"error": "unauthorized"})
+                self._unauthorized()
                 return
             match = re.fullmatch(r"/api/v1/schedules/(\d+)", parsed.path)
             if not match:
@@ -185,15 +209,57 @@ def create_server(config: Config, database: Database, host: str | None = None, p
         def _authorized(self) -> bool:
             provided = self.headers.get("Authorization", "").encode("utf-8")
             expected = f"Bearer {config.api_token}".encode("utf-8")
-            return hmac.compare_digest(provided, expected)
+            return hmac.compare_digest(provided, expected) or self._basic_authorized()
 
-        def _send(self, status: int, payload: Any) -> None:
-            body = b"" if payload is None else json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        def _basic_authorized(self) -> bool:
+            scheme, _, credentials = self.headers.get("Authorization", "").partition(" ")
+            if scheme.lower() != "basic" or not credentials:
+                return False
+            try:
+                decoded = base64.b64decode(credentials, validate=True).decode("utf-8")
+            except (binascii.Error, UnicodeDecodeError, ValueError):
+                return False
+            username, separator, password = decoded.partition(":")
+            if not separator:
+                return False
+            username_ok = hmac.compare_digest(username.encode("utf-8"), b"admin")
+            password_ok = hmac.compare_digest(
+                password.encode("utf-8"), config.web_password.encode("utf-8")
+            )
+            return username_ok and password_ok
+
+        def _unauthorized(self) -> None:
+            self._send(401, {"error": "unauthorized"}, authenticate=True)
+
+        def _send(
+            self,
+            status: int,
+            payload: Any,
+            content_type: str = "application/json; charset=utf-8",
+            authenticate: bool = False,
+        ) -> None:
+            if payload is None:
+                body = b""
+            elif isinstance(payload, bytes):
+                body = payload
+            else:
+                body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
             self.send_response(status)
             self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(body)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'self'; object-src 'none'; base-uri 'none'; "
+                "connect-src 'self'; frame-ancestors 'none'; form-action 'self'; "
+                "img-src 'self' data:; script-src 'self'; style-src 'self'",
+            )
+            if authenticate:
+                self.send_header("WWW-Authenticate", 'Basic realm="domopoel", charset="UTF-8"')
             if body:
-                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Type", content_type)
             self.end_headers()
             if body:
                 self.wfile.write(body)

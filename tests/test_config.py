@@ -22,7 +22,11 @@ class ConfigTests(unittest.TestCase):
     def test_both_mode_is_accepted_with_an_api_token(self) -> None:
         with patch.dict(
             os.environ,
-            {"DOMOPOEL_MODE": "both", "API_TOKEN": "test-token"},
+            {
+                "DOMOPOEL_MODE": "both",
+                "API_TOKEN": "test-token",
+                "WEB_PASSWORD": "test-password",
+            },
             clear=True,
         ):
             config = Config.from_env()
@@ -31,6 +35,15 @@ class ConfigTests(unittest.TestCase):
     def test_both_mode_requires_an_api_token(self) -> None:
         with patch.dict(os.environ, {"DOMOPOEL_MODE": "both"}, clear=True):
             with self.assertRaises(ValueError):
+                Config.from_env()
+
+    def test_web_password_is_required(self) -> None:
+        with patch.dict(
+            os.environ,
+            {"DOMOPOEL_MODE": "api", "API_TOKEN": "test-token"},
+            clear=True,
+        ):
+            with self.assertRaisesRegex(ValueError, "WEB_PASSWORD"):
                 Config.from_env()
 
     def test_invalid_boolean_is_refused(self) -> None:

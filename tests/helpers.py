@@ -26,6 +26,7 @@ def make_config(db_path: Path, **overrides) -> Config:
         "api_host": "127.0.0.1",
         "api_port": 8080,
         "api_token": "test-token",
+        "web_password": "test-password",
         "allow_writes": False,
         "scheduler_enabled": False,
         "setpoint_min": 5,

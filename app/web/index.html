@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#17242d">
+  <title>DomoPoel — Poêle Ravelli</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <header class="header">
+    <div class="container header-content">
+      <div>
+        <p class="eyebrow">DOMOPOEL</p>
+        <h1>Poêle Ravelli</h1>
+      </div>
+      <div id="connection-status" class="status status-pending" role="status" aria-live="polite">
+        <span class="status-dot" aria-hidden="true"></span>
+        <span id="status-text">Connexion…</span>
+      </div>
+    </div>
+  </header>
+
+  <nav class="container tabs" aria-label="Navigation principale" role="tablist">
+    <button id="tab-dashboard" class="tab" type="button" role="tab" aria-selected="true" aria-controls="dashboard" data-tab="dashboard">Tableau de bord</button>
+    <button id="tab-schedules" class="tab" type="button" role="tab" aria-selected="false" aria-controls="schedules" data-tab="schedules" tabindex="-1">Planifications</button>
+  </nav>
+
+  <main class="container main-content">
+    <div id="message" class="message" role="alert" hidden></div>
+
+    <section id="dashboard" role="tabpanel" aria-labelledby="tab-dashboard">
+      <div class="section-heading">
+        <div>
+          <h2>État du poêle</h2>
+          <p id="last-update" class="muted">Recherche de la dernière mesure…</p>
+        </div>
+        <button id="refresh" class="button button-secondary" type="button">Actualiser</button>
+      </div>
+
+      <div class="metrics">
+        <article class="card metric">
+          <h3>Température actuelle</h3>
+          <p id="ambient-temperature" class="metric-value">-- °C</p>
+          <p class="muted">Température ambiante mesurée</p>
+        </article>
+        <article class="card metric">
+          <h3>Consigne</h3>
+          <p id="setpoint" class="metric-value">-- °C</p>
+          <p class="muted">Température demandée au poêle</p>
+        </article>
+      </div>
+
+      <section id="alarm-panel" class="alarm" aria-labelledby="alarm-title" role="alert" hidden>
+        <h2 id="alarm-title">Alarme active</h2>
+        <ul id="alarm-list"></ul>
+      </section>
+
+      <article class="card state-card">
+        <h3>Dernière mesure</h3>
+        <dl class="state-details">
+          <div>
+            <dt>État du poêle</dt>
+            <dd id="stove-state">Inconnu</dd>
+          </div>
+          <div>
+            <dt>Horodatage</dt>
+            <dd id="measured-at">Non disponible</dd>
+          </div>
+        </dl>
+      </article>
+      <p id="dashboard-error" class="error-text" role="alert" hidden></p>
+    </section>
+
+    <section id="schedules" role="tabpanel" aria-labelledby="tab-schedules" hidden>
+      <div class="section-heading">
+        <div>
+          <h2>Planifications de consigne</h2>
+          <p class="muted">Définissez les plages horaires et leurs températures cibles.</p>
+        </div>
+      </div>
+
+      <div id="scheduler-notice" class="notice" hidden></div>
+
+      <form id="schedule-form" class="card schedule-form">
+        <h3>Nouvelle planification</h3>
+        <div class="form-grid">
+          <label class="field field-full">
+            <span>Nom</span>
+            <input name="name" type="text" maxlength="80" required placeholder="Ex. Matin en semaine">
+          </label>
+
+          <fieldset class="field field-full">
+            <legend>Jours</legend>
+            <div class="days">
+              <label class="day"><input type="checkbox" name="weekdays" value="1" checked> <span>Lun</span></label>
+              <label class="day"><input type="checkbox" name="weekdays" value="2" checked> <span>Mar</span></label>
+              <label class="day"><input type="checkbox" name="weekdays" value="3" checked> <span>Mer</span></label>
+              <label class="day"><input type="checkbox" name="weekdays" value="4" checked> <span>Jeu</span></label>
+              <label class="day"><input type="checkbox" name="weekdays" value="5" checked> <span>Ven</span></label>
+              <label class="day"><input type="checkbox" name="weekdays" value="6"> <span>Sam</span></label>
+              <label class="day"><input type="checkbox" name="weekdays" value="7"> <span>Dim</span></label>
+            </div>
+          </fieldset>
+
+          <label class="field">
+            <span>Début</span>
+            <input name="start" type="time" required value="06:30">
+          </label>
+          <label class="field">
+            <span>Fin</span>
+            <input name="end" type="time" required value="08:00">
+          </label>
+          <label class="field">
+            <span>Consigne (°C)</span>
+            <input name="temperature" type="number" required min="5" max="40" step="1" value="21">
+          </label>
+          <label class="field">
+            <span>Priorité (-100 à 100)</span>
+            <input name="priority" type="number" required min="-100" max="100" step="1" value="0">
+          </label>
+        </div>
+        <p class="muted form-help">La fin est exclue. En cas de chevauchement, la priorité la plus élevée est appliquée.</p>
+        <button id="create-schedule" class="button button-primary" type="submit">Ajouter la planification</button>
+      </form>
+
+      <div class="section-heading schedule-list-heading">
+        <h2>Programmes enregistrés</h2>
+        <span id="schedule-count" class="count">0</span>
+      </div>
+      <div id="schedule-list" class="schedule-list"></div>
+      <p id="empty-schedules" class="card empty-state">Aucune planification enregistrée.</p>
+    </section>
+  </main>
+
+  <footer class="container footer">
+    <p>Actualisation automatique toutes les 30 secondes.</p>
+  </footer>
+</body>
+</html>
