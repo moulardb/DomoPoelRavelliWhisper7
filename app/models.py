@@ -119,6 +119,31 @@ class StoveState:
         }
 
 
+def sanitized_config_payload(payload: Any) -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        raise PayloadError("module answer must be an object")
+    model = payload.get("model")
+    if type(model) is not int:
+        raise PayloadError("model must be an integer")
+    if model != 8:
+        raise UnsupportedModelError(model)
+    params = payload.get("params")
+    if not isinstance(params, list):
+        raise PayloadError("params must be a list")
+    registers: dict[int, int] = {}
+    for item in params:
+        if not isinstance(item, list) or len(item) != 2:
+            raise PayloadError("each register must be a pair")
+        register, value = item
+        if type(register) is not int or type(value) is not int:
+            raise PayloadError("register ids and values must be integers")
+        registers[register] = value
+    return {
+        "model": model,
+        "params": [[key, registers[key]] for key in sorted(registers)],
+    }
+
+
 def measurement_record(state: StoveState, system: dict[str, Any], captured_at: str) -> dict[str, Any]:
     rssi = system.get("rssi")
     firmware_update = system.get("fwUpdate")

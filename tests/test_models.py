@@ -3,7 +3,13 @@ from __future__ import annotations
 import copy
 import unittest
 
-from app.models import PayloadError, StoveState, UnsupportedModelError, measurement_record
+from app.models import (
+    PayloadError,
+    StoveState,
+    UnsupportedModelError,
+    measurement_record,
+    sanitized_config_payload,
+)
 
 from tests.helpers import fixture
 
@@ -66,6 +72,18 @@ class StoveStateTests(unittest.TestCase):
         payload["params"] = [item for item in payload["params"] if item[0] != 2]
         with self.assertRaises(PayloadError):
             StoveState.from_payload(payload)
+
+    def test_config_payload_excludes_network_and_identity_fields(self) -> None:
+        sanitized = sanitized_config_payload(
+            {
+                "model": 8,
+                "params": [[187, 6]],
+                "ssid": "private-network",
+                "name": "private-name",
+                "localWeb": 1,
+            }
+        )
+        self.assertEqual(sanitized, {"model": 8, "params": [[187, 6]]})
 
     def test_measurement_record_contains_only_sanitized_raw_data(self) -> None:
         state = StoveState.from_payload(self.payload)

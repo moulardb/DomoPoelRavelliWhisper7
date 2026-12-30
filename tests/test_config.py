@@ -13,6 +13,25 @@ class ConfigTests(unittest.TestCase):
             config = Config.from_env()
         self.assertFalse(config.allow_writes)
         self.assertFalse(config.scheduler_enabled)
+        self.assertIsNone(config.thermostat_delta)
+
+    def test_thermostat_delta_is_optional_and_validated(self) -> None:
+        with patch.dict(
+            os.environ,
+            {"DOMOPOEL_MODE": "collector", "THERMOSTAT_DELTA": "2.5"},
+            clear=True,
+        ):
+            config = Config.from_env()
+        self.assertEqual(config.thermostat_delta, 2.5)
+        for value in ("abc", "0", "10.5", "nan"):
+            with self.subTest(value=value):
+                with patch.dict(
+                    os.environ,
+                    {"DOMOPOEL_MODE": "collector", "THERMOSTAT_DELTA": value},
+                    clear=True,
+                ):
+                    with self.assertRaises(ValueError):
+                        Config.from_env()
 
     def test_api_token_is_required(self) -> None:
         with patch.dict(os.environ, {"DOMOPOEL_MODE": "api"}, clear=True):

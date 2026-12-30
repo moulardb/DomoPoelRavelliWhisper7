@@ -135,6 +135,53 @@ class DatabaseTests(unittest.TestCase):
         )
         self.assertEqual(second, 0)
 
+    def test_thermostat_off_is_atomic_and_pending_command_is_unique(self) -> None:
+        self.assertFalse(self.database.thermostat_state()["enabled"])
+        self.database.set_thermostat_enabled(True)
+        self.database.set_thermostat_start_blocked(True)
+        command_id = self.database.create_thermostat_command(False)
+        self.assertFalse(self.database.thermostat_state()["enabled"])
+        self.assertFalse(self.database.thermostat_state()["start_blocked"])
+        command = self.database.latest_thermostat_command()
+        self.assertEqual(command["id"], command_id)
+        self.assertEqual(command["payload"], {"enabled": False, "source": "api"})
+        with self.assertRaisesRegex(ValueError, "already pending"):
+            self.database.create_thermostat_command(True)
+
+    def test_manual_on_arms_and_automation_cannot_override_off(self) -> None:
+        self.database.set_thermostat_start_blocked(True)
+        command_id = self.database.create_thermostat_command(True)
+        state = self.database.thermostat_state()
+        self.assertTrue(state["enabled"])
+        self.assertFalse(state["start_blocked"])
+        self.assertEqual(self.database.latest_thermostat_command()["id"], command_id)
+
+        off_id = self.database.create_thermostat_command(False)
+        self.database.update_command(off_id, "applied", "done")
+        with self.assertRaisesRegex(ValueError, "not enabled"):
+            self.database.create_thermostat_command(True, "automation")
+
+    def test_interrupted_thermostat_write_disarms_automation(self) -> None:
+        self.database.set_thermostat_enabled(True)
+        self.database.set_thermostat_start_blocked(True)
+        command_id = self.database.create_thermostat_command(True, "automation")
+        self.database.update_command(command_id, "sending", "write_started")
+        self.assertEqual(self.database.recover_interrupted_commands(), [command_id])
+        self.assertFalse(self.database.thermostat_state()["enabled"])
+        self.assertFalse(self.database.thermostat_state()["start_blocked"])
+        self.assertEqual(
+            self.database.latest_thermostat_command()["status"],
+            "unknown",
+        )
+
+    def test_stove_config_payload_roundtrip(self) -> None:
+        payload = {"model": 8, "params": [[175, 3], [187, 6]]}
+        self.database.update_config_payload(6, payload)
+        snapshot = self.database.config_payload(6)
+        self.assertEqual(snapshot["payload"], payload)
+        self.assertIsNotNone(snapshot["updated_at"])
+        self.assertIsNone(self.database.config_payload(11))
+
     def test_alarm_is_deduplicated_then_cleared(self) -> None:
         first = self.database.raise_alarm("stove", 7, "AL7")
         second = self.database.raise_alarm("stove", 7, "AL7")

@@ -63,9 +63,10 @@ python3 -m app
 | `REQUEST_TIMEOUT` | `5` | Timeout HTTP en secondes |
 | `API_TOKEN` | obligatoire | Token Bearer de l’API |
 | `WEB_PASSWORD` | obligatoire | Mot de passe Basic de l’interface web, utilisateur `admin` |
-| `ALLOW_WRITES` | `false` | Autorise les écritures de consigne |
+| `ALLOW_WRITES` | `false` | Autorise les écritures de consigne et ON/OFF |
 | `SCHEDULER_ENABLED` | `false` | Active l’application des plages horaires |
-| `TZ` | `Europe/Paris` | Fuseau des programmes |
+| `THERMOSTAT_DELTA` | vide | Delta logique ON/OFF de 0,5 à 10 °C ; ON est désactivé si vide |
+| `TZ` | `Europe/Paris` | Fuseau des programmes et des périodes |
 | `BIND_ADDRESS` | `127.0.0.1` | Adresse hôte sur laquelle publier API et ntfy |
 | `NTFY_TOKEN` | vide | Token de publication du collecteur |
 
@@ -89,6 +90,9 @@ Les POST `/api/v1` exigent `Content-Type: application/json`. Les écritures Basi
 | `GET` | `/api/v1/measurements?limit=100` | Dernières mesures, format historique compatible |
 | `GET` | `/api/v1/measurements?period=day` | Mesures de la période `day`, `week`, `month` ou `year`, sans `raw_json` |
 | `GET` | `/api/v1/pellet-usage?season=2026` | Estimation des kg et sacs par mois et pour la saison 2026-2027 |
+| `GET` | `/api/v1/thermostat` | État ON/OFF, delta, seuil et dernière commande |
+| `POST` | `/api/v1/thermostat` | Arme ON ou désactive et arrête OFF avec `{ "enabled": true/false }` |
+| `GET` | `/api/v1/stove-config` | Paramètres du poêle documentés, en consultation seule |
 | `GET` | `/api/v1/alarms?active=true` | Alarmes actives ou historique |
 | `GET` | `/api/v1/commands?limit=100` | Commandes et leur résultat |
 | `POST` | `/api/v1/setpoint` | Dépose une consigne |
@@ -115,7 +119,9 @@ La réponse `202` signifie que la commande est en attente, pas que le poêle l�
 
 La page `/` affiche un état global (`OK` si la mesure et les alarmes sont accessibles et qu’aucune alarme n’est active, `KO` sinon), la température ambiante, la consigne, la dernière mesure et les alarmes actives. Une flamme indique le fonctionnement du poêle ; une icône d’alarme la remplace et reste prioritaire lorsqu’une alarme est active. Elle s’actualise toutes les 30 secondes.
 
-L’onglet **Historique** trace la température ambiante et la consigne avec un filtre calendaire : **journée par défaut**, semaine ISO, mois ou année, dans le fuseau `TZ`. L’onglet **Nombre de sacs** présente une estimation mensuelle et le total d’une saison de chauffe, du 1er septembre au 31 août. L’onglet **Planifications** permet de créer, consulter et supprimer des plages de consigne.
+L’onglet **Historique** trace la température ambiante et la consigne avec un filtre calendaire : **journée par défaut**, semaine ISO, mois ou année, dans le fuseau `TZ`. L’onglet **Nombre de sacs** présente une estimation mensuelle et le total d’une saison de chauffe, du 1er septembre au 31 août. L’onglet **Config** consulte les paramètres documentés du poêle sans les modifier. L’onglet **Planifications** permet de créer, consulter et supprimer des plages de consigne.
+
+Sous la navigation, les boutons **ON/OFF** commandent le thermostat logique décrit ci-dessous. ON nécessite une confirmation de sécurité et un delta configuré ; OFF reste disponible pour arrêt même en alarme, tant que `ALLOW_WRITES=true`.
 
 Lorsque `ALLOW_WRITES=true`, les boutons `+` et `−` préparent une nouvelle consigne. Une confirmation devient disponible après 3 secondes, puis l’interface suit la commande dans `/api/v1/commands` : une réponse `202` est seulement une demande en attente, un envoi n’est annoncé qu’au statut `sending` et une application qu’au statut `applied`. Les commandes restent désactivées en cas d’alarme ou de mesure invalide, en plus des sécurités du collecteur.
 
@@ -160,6 +166,25 @@ Chaque mesure est appliquée jusqu’à la suivante, avec un intervalle limité 
 
 La rétention quotidienne conserve un point toutes les 5 minutes pour les jours terminés : le calcul reste compatible avec ces points, mais l’estimation des jours anciens est moins précise que celle du jour courant. Les valeurs affichées sont arrondies ; l’API conserve aussi les secondes estimées et non estimées pour rendre les limites visibles.
 
+## Thermostat ON/OFF et configuration du poêle
+
+**`key=022&status=1` est une commande de démarrage physique**, pas seulement un drapeau logiciel. ON ne l’envoie jamais directement au clic : il arme un automatisme persistant dans SQLite. Le collecteur ne demande un démarrage que si toutes les conditions suivantes sont réunies lors d’une nouvelle lecture :
+
+- `ALLOW_WRITES=true` et `THERMOSTAT_DELTA` configuré entre **0,5 et 10 °C** ;
+- température ambiante strictement inférieure à **consigne − delta** ;
+- état du poêle exactement `off` (`0`), registre d’alarme lisible et aucune alarme active ;
+- température et consigne disponibles, avec une consigne dans la plage de sécurité **5–28 °C**.
+
+Au-dessus du seuil, ON arme sans démarrer. L’état armé est enregistré dans SQLite dès l’acceptation de la commande ON. Après un démarrage confirmé, un **verrou persistant anti-double-démarrage** empêche toute nouvelle commande tant que le module reste dans l’état `off` : une confirmation HTTP ne prouve pas que le poêle a déjà changé d’état. Ce verrou est levé lorsque l’état lu n’est plus `off`, puis OFF ou une nouvelle activation ON après OFF le réinitialise. Le delta est une **valeur logicielle Docker**, pas une lecture du registre poêle : sans documentation fiable, sa valeur par défaut reste vide et ON est désactivé.
+
+OFF désactive d’abord l’automatisme dans la même transaction SQLite que la création de la commande, puis envoie `key=022&status=0` si le poêle n’est pas déjà arrêté. OFF annule un ON encore en attente et reste accepté même si l’écriture ON est en cours ; la fin de cette écriture ne peut pas réactiver l’automatisme. L’arrêt physique est traité par le collecteur au passage suivant. OFF reste volontaire même sous le seuil ou pendant une alarme. Une alarme, une lecture invalide, une coupure de collecte ou une écriture non confirmée **désarme l’automatisme** ; aucune répétition automatique n’est faite après un résultat incertain. Une commande interrompue pendant `sending` désarme également l’automatisme au redémarrage.
+
+L’interface exige un délai de 3 secondes et, pour ON, une case confirmant que la pièce, le conduit, le réservoir et l’installation sont sûrs. Ces contrôles graphiques s’ajoutent aux validations de l’API et du collecteur ; ils ne les remplacent pas.
+
+L’onglet **Config** et `GET /api/v1/stove-config` sont en **lecture seule**. Le collecteur enregistre des instantanés assainis des catégories **2** et **6** dans SQLite ; l’API ne contacte pas le poêle. Sont notamment affichés l’état, l’alarme, la température, la consigne, la puissance, l’extracteur brut, l’horloge si présente, la configuration `175` et les ventilateurs documentés. Le rôle de `187`/`188` dépend de `175` et est affiché avec cette réserve. Les registres inconnus restent des valeurs brutes pour la rétro-ingénierie.
+
+Le **delta Confort Clima du poêle** (`74` / catégorie 11) et la **vitesse de descente des granulés / vis sans fin** ne sont pas documentés pour ce modèle 8 : l’interface le signale au lieu d’inventer une valeur. Les instantanés excluent SSID, noms, identifiants réseau et autres champs non nécessaires.
+
 ## Plan de chauffage
 
 Exemple : 21 °C du lundi au vendredi, de 06:30 à 08:00 :
@@ -180,7 +205,7 @@ Règles :
 - en cas de chevauchement, la priorité la plus élevée gagne ;
 - une plage n’est appliquée qu’à son activation ou si sa consigne change ;
 - hors plage, aucune commande n’est envoyée ;
-- aucun allumage ou extinction automatique n’est implémenté.
+- le planificateur ne commande ni allumage ni extinction ; seul le thermostat ON/OFF dédié peut le faire selon les règles ci-dessus.
 
 Les programmes peuvent être créés en lecture seule. Leur application exige à la fois `ALLOW_WRITES=true` et `SCHEDULER_ENABLED=true`.
 
@@ -202,11 +227,12 @@ docker compose up -d --force-recreate collector
 Sécurités implémentées :
 
 - écritures et planificateur désactivés par défaut ;
-- seul le registre de consigne ambiante `50` peut être écrit ;
-- aucune commande marche/arrêt ;
+- registre de consigne limité à `50` ; commande marche/arrêt limitée à `key=022` avec une valeur booléenne ;
+- ON désactivé sans delta configuré, sans seuil valide ou pendant une alarme ; OFF reste possible pour arrêter ;
 - plage logicielle imposée de 5 à 28 °C, vérifiée dans l’API et dans le collecteur ;
 - relecture de l’état immédiatement avant chaque écriture ;
-- refus si le registre d’alarme est absent, si une alarme est présente ou si l’état est inconnu ;
+- refus de ON si le registre d’alarme est absent, si une alarme est présente ou si l’état est inconnu ;
+- désarmement de l’automatisme après erreur, coupure ou résultat incertain ;
 - pas de redirection HTTP ;
 - aucune répétition automatique après un échec ou une interruption ;
 - statut `unknown` lorsqu’une écriture n’a pas été confirmée.

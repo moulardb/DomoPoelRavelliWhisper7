@@ -38,13 +38,18 @@ Revue du serveur HTTP, de l’interface web, du collecteur, du client Ravelli, d
 
 ### Protection du poêle
 
-- Seul le registre de consigne ambiante **50** est accepté par le client et utilisé par le collecteur.
-- Aucune commande d’allumage ou d’extinction.
-- Relecture de l’état immédiatement avant chaque écriture.
-- Refus si le registre d’alarme est illisible, si une alarme est présente ou si l’état est inconnu.
-- Aucune répétition automatique après un échec ou une interruption.
+- Le registre de consigne ambiante **50** reste la seule écriture acceptée par `set_register`, avec une plage de 5 à 28 °C.
+- La commande marche/arrêt est limitée à `set_power(bool)` et à **`key=022&status=0/1`** ; aucun registre arbitraire n’est exposé.
+- `status=1` peut provoquer un **démarrage physique**. ON arme seulement l’automatisme et exige `ALLOW_WRITES=true`, un `THERMOSTAT_DELTA` de 0,5 à 10 °C, un seuil valide et l’absence d’alarme.
+- Le démarrage automatique exige une nouvelle lecture, une température strictement inférieure à `consigne − delta`, une consigne dans la plage 5–28 °C, l’état exact `off`, un registre d’alarme lisible et aucune alarme.
+- Après un démarrage confirmé, un verrou SQLite persistant bloque tout nouveau démarrage tant que l’état reste `off`. Il est levé seulement lorsque l’état lu change, par OFF ou par une nouvelle activation ON après OFF.
+- ON enregistre l’état armé dans la même transaction que sa commande. OFF désactive cet état avant l’arrêt, annule un ON en attente et reste accepté pendant une écriture ON ; la fin de ON ne peut pas réactiver l’automatisme.
+- OFF reste autorisé sous le seuil ou pendant une alarme. ON est refusé dans ces conditions de sécurité.
+- Relecture de l’état immédiatement avant chaque écriture et vérification transactionnelle qu’un ON n’a pas été supplanté par OFF avant son envoi.
+- Une alarme, une lecture invalide, une coupure ou une écriture non confirmée désarme l’automatisme. Aucune répétition automatique après un échec ou une interruption.
+- Une commande thermostat interrompue pendant `sending` désarme l’automatisme au redémarrage.
 - Statut `unknown` lorsqu’une écriture n’a pas été confirmée, avec notification à vérifier physiquement.
-- Hors plage horaire, le planificateur n’envoie aucune commande.
+- Hors plage horaire, le planificateur n’envoie aucune commande et ne démarre jamais le poêle.
 - Timeouts HTTP et refus des redirections dans le client Ravelli.
 
 ### Docker, données et notifications
@@ -70,5 +75,8 @@ Revue du serveur HTTP, de l’interface web, du collecteur, du client Ravelli, d
 - **Aucune limitation de débit d’authentification n’est implémentée.** Conserver le service sur un réseau de confiance ; si une exposition supplémentaire est inévitable, placer un reverse proxy avec limitation de débit et TLS.
 - **La confirmation de 3 secondes est une protection d’interface, pas une frontière de sécurité.** L’API reste soumise à l’authentification, aux origines, aux bornes et aux contrôles du collecteur.
 - **L’application ne détecte pas indépendamment la fumée, le monoxyde de carbone ou un départ de feu.** Elle ne remplace ni les détecteurs, ni la ventilation, ni l’entretien, ni les sécurités constructeurs.
-- Ne jamais allumer ou modifier un poêle à distance sans vérifier physiquement la pièce, le conduit, le réservoir de granulés et l’installation. Garder `ALLOW_WRITES=false` pendant les tests et n’active `SCHEDULER_ENABLED` qu’après validation manuelle.
+- **ON peut démarrer physiquement le poêle plus tard**, lorsque le seuil est franchi, et l’état armé est persistant. Le delta Docker n’est pas une valeur lue sur le poêle. Vérifier physiquement l’installation avant chaque activation et utiliser OFF en cas de doute.
+- Si OFF arrive après le départ d’une écriture ON, le module peut commencer son démarrage avant que l’arrêt soit traité au passage suivant du collecteur. OFF empêche toute réactivation persistante, mais ne remplace pas une vérification physique immédiate.
+- L’onglet Config est en lecture seule, mais les registres inconnus et les rôles de ventilation dépendant de `175` ne doivent pas être utilisés pour des écritures sans rétro-ingénierie validée.
+- Ne jamais allumer ou modifier un poêle à distance sans vérifier physiquement la pièce, le conduit, le réservoir de granulés et l’installation. Garder `ALLOW_WRITES=false` pendant les tests et n’activez `SCHEDULER_ENABLED` qu’après validation manuelle.
 - Les images de base et les actions CI utilisent des tags plutôt que des empreintes immuables. Pour un durcissement supply-chain supplémentaire, épingler leurs digests et analyser régulièrement les images.

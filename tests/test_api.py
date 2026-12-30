@@ -124,6 +124,10 @@ class ApiTests(unittest.TestCase):
             b'id="history-chart"',
             b'id="tab-pellets"',
             b'id="pellet-usage-body"',
+            b'id="tab-config"',
+            b'id="config-sections"',
+            b'id="thermostat-on"',
+            b'id="thermostat-off"',
             b'id="setpoint-plus"',
             b'id="setpoint-dialog"',
             b'id="logout"',
@@ -132,8 +136,8 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(headers.get("X-Content-Type-Options"), "nosniff")
         self.assertIn("default-src 'self'", headers.get("Content-Security-Policy", ""))
         for path, marker in (
-            ("/styles.css?v=5", b".header"),
-            ("/app.js?v=5", b"refreshDashboard"),
+            ("/styles.css?v=6", b".header"),
+            ("/app.js?v=6", b"refreshDashboard"),
         ):
             with self.subTest(path=path):
                 status, _, body = self.raw_request(path, authorization)
@@ -329,6 +333,104 @@ class ApiTests(unittest.TestCase):
             status, payload = self.request("GET", "/api/v1/measurements?period=all")
             self.assertEqual(status, 400)
             self.assertEqual(payload["error"], "period must be day, week, month or year")
+
+    def test_thermostat_api_requires_delta_for_on_but_allows_off(self) -> None:
+        self.start(allow_writes=True)
+        status, payload = self.request("GET", "/api/v1/thermostat")
+        self.assertEqual(status, 200)
+        self.assertFalse(payload["enabled"])
+        self.assertIsNone(payload["delta"])
+        status, payload = self.request(
+            "POST", "/api/v1/thermostat", {"enabled": True}
+        )
+        self.assertEqual(status, 409)
+        self.assertEqual(payload["error"], "thermostat_delta_required")
+        self.assertIsNone(self.database.latest_thermostat_command())
+
+        status, payload = self.request(
+            "POST", "/api/v1/thermostat", {"enabled": False}
+        )
+        self.assertEqual(status, 202)
+        self.assertFalse(payload["enabled"])
+        self.assertFalse(self.database.thermostat_state()["enabled"])
+        self.assertEqual(
+            self.database.latest_thermostat_command()["payload"]["enabled"],
+            False,
+        )
+        status, payload = self.request(
+            "POST", "/api/v1/thermostat", {"enabled": 1}
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(payload["error"], "enabled must be a boolean")
+
+    def test_thermostat_api_reports_threshold_and_rejects_duplicate_on(self) -> None:
+        self.start(allow_writes=True, thermostat_delta=2)
+        state = StoveState.from_payload(fixture("model8_category2.json"))
+        record = measurement_record(
+            state,
+            fixture("model8_status.json"),
+            "2026-12-21T19:21:00+00:00",
+        )
+        self.database.insert_measurement(record)
+        status, payload = self.request("GET", "/api/v1/thermostat")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["threshold"], 19)
+        self.assertTrue(payload["below_threshold"])
+
+        status, payload = self.request(
+            "POST", "/api/v1/thermostat", {"enabled": True}
+        )
+        self.assertEqual(status, 202)
+        self.assertTrue(self.database.thermostat_state()["enabled"])
+        status, payload = self.request(
+            "POST", "/api/v1/thermostat", {"enabled": True}
+        )
+        self.assertEqual(status, 409)
+        self.assertEqual(payload["error"], "thermostat command already pending")
+
+    def test_thermostat_off_supersedes_a_pending_on(self) -> None:
+        self.start(allow_writes=True, thermostat_delta=2)
+        status, _ = self.request(
+            "POST", "/api/v1/thermostat", {"enabled": True}
+        )
+        self.assertEqual(status, 202)
+        on_id = self.database.latest_thermostat_command()["id"]
+
+        status, payload = self.request(
+            "POST", "/api/v1/thermostat", {"enabled": False}
+        )
+
+        self.assertEqual(status, 202)
+        self.assertFalse(payload["enabled"])
+        self.assertFalse(self.database.thermostat_state()["enabled"])
+        commands = {
+            command["id"]: command for command in self.database.list_commands()
+        }
+        self.assertEqual(commands[on_id]["status"], "rejected")
+        self.assertEqual(commands[on_id]["response"], "superseded_by_off")
+        self.assertEqual(commands[payload["command_id"]]["status"], "pending")
+
+    def test_stove_config_is_read_only_and_authenticated(self) -> None:
+        self.start(thermostat_delta=2)
+        self.database.update_config_payload(
+            2,
+            {
+                "model": 8,
+                "params": [[2, 5], [3, 0], [6, 18], [50, 21], [51, 2]],
+                "alr": "",
+            },
+        )
+        self.database.update_config_payload(
+            6,
+            {"model": 8, "params": [[175, 3], [187, 6]]},
+        )
+        status, _ = self.request("GET", "/api/v1/stove-config", token=None)
+        self.assertEqual(status, 401)
+        status, payload = self.request("GET", "/api/v1/stove-config")
+        self.assertEqual(status, 200)
+        self.assertTrue(payload["read_only"])
+        self.assertEqual(payload["sections"][0]["rows"][0]["value"], "2 °C")
+        self.assertEqual(len(payload["unavailable"]), 2)
 
     def test_pellet_usage_is_returned_by_month_and_season(self) -> None:
         self.start()

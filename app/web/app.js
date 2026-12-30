@@ -28,7 +28,7 @@ const stateNames = {
 };
 const errorNames = {
   no_measurement: "Aucune mesure n’a encore été collectée.",
-  writes_disabled: "L’écriture des consignes est désactivée.",
+  writes_disabled: "Les écritures vers le poêle sont désactivées.",
   unauthorized: "Authentification refusée. Rechargez la page pour vous reconnecter.",
   cross_origin_write_refused: "Écriture refusée : la requête ne vient pas de cette interface.",
   "content type must be application/json": "Le format de la requête est invalide.",
@@ -39,6 +39,10 @@ const errorNames = {
   "temperature is outside allowed bounds": "La température est hors des limites autorisées.",
   "season must be an integer": "La saison doit être une année valide.",
   "season must be an integer between 2000 and 2100": "La saison doit être comprise entre 2000 et 2100.",
+  thermostat_delta_required: "ON nécessite une valeur THERMOSTAT_DELTA configurée dans Docker.",
+  "thermostat command already pending": "Une commande ON/OFF est déjà en attente.",
+  "thermostat already enabled": "Le thermostat est déjà activé.",
+  "enabled must be a boolean": "L’état ON/OFF demandé est invalide.",
 };
 const finalCommandStatuses = new Set(["applied", "failed", "rejected", "blocked", "unknown"]);
 
@@ -57,6 +61,13 @@ let setpointTarget = null;
 let setpointDirty = false;
 let setpointSending = false;
 let setpointCountdown = null;
+let thermostatState = null;
+let thermostatTarget = null;
+let thermostatSending = false;
+let thermostatCountdown = null;
+let thermostatCountdownReady = false;
+let thermostatPollId = null;
+let configInProgress = false;
 
 async function api(path, options = {}) {
   const headers = { Accept: "application/json", ...(options.headers || {}) };
@@ -360,6 +371,259 @@ async function pollCommand(commandId, target, attempt = 0) {
     return;
   }
   window.setTimeout(() => pollCommand(commandId, target, attempt + 1), 2000);
+}
+
+function setThermostatFeedback(text, kind = "pending") {
+  const feedback = byId("thermostat-feedback");
+  feedback.textContent = text;
+  feedback.className = `thermostat-feedback feedback-${kind}`;
+}
+
+function thermostatBusy() {
+  const status = thermostatState && thermostatState.latest_command
+    ? thermostatState.latest_command.status
+    : null;
+  return thermostatSending || thermostatPollId !== null || status === "pending" || status === "sending";
+}
+
+function thermostatSetpointOutOfBounds(state) {
+  if (!state || !Number.isFinite(state.setpoint)) {
+    return false;
+  }
+  const minimum = currentConfig ? currentConfig.setpoint_min : 5;
+  const maximum = currentConfig ? currentConfig.setpoint_max : 28;
+  return state.setpoint < minimum || state.setpoint > maximum;
+}
+
+function updateThermostatControls() {
+  const state = thermostatState;
+  const busy = thermostatBusy();
+  const writesEnabled = Boolean(state && state.allow_writes);
+  const deltaMissing = !state || state.delta === null || state.delta === undefined;
+  const thresholdMissing = !state || state.threshold === null || state.threshold === undefined;
+  const alarmActive = activeAlarms.length > 0;
+  const latestCommand = state && state.latest_command;
+  const offPending = Boolean(
+    latestCommand
+    && latestCommand.payload
+    && latestCommand.payload.enabled === false
+    && ["pending", "sending"].includes(latestCommand.status)
+  );
+  byId("thermostat-on").disabled = !writesEnabled || deltaMissing || thresholdMissing || thermostatSetpointOutOfBounds(state) || alarmActive || state.enabled || busy;
+  byId("thermostat-off").disabled = !writesEnabled || thermostatSending || offPending;
+}
+
+function renderThermostat() {
+  if (!thermostatState) {
+    updateThermostatControls();
+    return;
+  }
+  const state = thermostatState;
+  byId("thermostat-state").textContent = `Activation : ${state.enabled ? "ON armé" : "OFF"}`;
+  if (state.delta === null || state.delta === undefined) {
+    byId("thermostat-threshold").textContent = "ON indisponible : THERMOSTAT_DELTA non configuré. OFF reste possible si les écritures sont autorisées.";
+  } else if (thermostatSetpointOutOfBounds(state)) {
+    byId("thermostat-threshold").textContent = "ON indisponible : la consigne lue est hors de la plage de sécurité 5–28 °C. OFF reste possible.";
+  } else if (state.threshold === null || state.threshold === undefined) {
+    byId("thermostat-threshold").textContent = `Delta logique : ${formatNumber(state.delta, 1)} °C · température ou consigne indisponible.`;
+  } else {
+    const condition = state.below_threshold === null || state.below_threshold === undefined
+      ? "condition indéterminée"
+      : state.below_threshold
+        ? "seuil franchi"
+        : "seuil non franchi";
+    byId("thermostat-threshold").textContent = `Seuil : ${formatNumber(state.threshold, 1)} °C · température ${formatTemperature(state.ambient_temperature)} · consigne ${formatTemperature(state.setpoint)} · delta ${formatNumber(state.delta, 1)} °C · ${condition}.`;
+  }
+  updateThermostatControls();
+  const command = state.latest_command;
+  if (command && ["pending", "sending"].includes(command.status) && thermostatPollId !== command.id) {
+    pollThermostatCommand(command.id, command.payload.enabled);
+  }
+}
+
+async function refreshThermostat() {
+  try {
+    thermostatState = await api("/api/v1/thermostat");
+    renderThermostat();
+  } catch (error) {
+    thermostatState = null;
+    setThermostatFeedback(error.message, "error");
+    updateThermostatControls();
+  }
+}
+
+function updateThermostatConfirm() {
+  const safety = thermostatTarget ? byId("thermostat-safety").checked : true;
+  byId("thermostat-confirm").disabled = !thermostatCountdownReady || !safety || thermostatSending;
+}
+
+function stopThermostatCountdown() {
+  if (thermostatCountdown !== null) {
+    window.clearInterval(thermostatCountdown);
+    thermostatCountdown = null;
+  }
+}
+
+function startThermostatCountdown() {
+  stopThermostatCountdown();
+  thermostatCountdownReady = false;
+  let remaining = 3;
+  const confirm = byId("thermostat-confirm");
+  confirm.disabled = true;
+  confirm.textContent = `Confirmer (${remaining} s)`;
+  thermostatCountdown = window.setInterval(() => {
+    remaining -= 1;
+    if (remaining <= 0) {
+      stopThermostatCountdown();
+      thermostatCountdownReady = true;
+      confirm.textContent = "Confirmer la commande";
+      updateThermostatConfirm();
+      return;
+    }
+    confirm.textContent = `Confirmer (${remaining} s)`;
+  }, 1000);
+}
+
+function openThermostatDialog(enabled) {
+  const button = byId(enabled ? "thermostat-on" : "thermostat-off");
+  if (button.disabled) {
+    return;
+  }
+  thermostatTarget = enabled;
+  byId("thermostat-dialog-title").textContent = enabled ? "Activer le thermostat (ON)" : "Désactiver le thermostat (OFF)";
+  byId("thermostat-dialog-text").textContent = enabled
+    ? "ON arme l’automatisme. Un démarrage physique pourra être demandé uniquement si la température est strictement inférieure à la consigne moins le delta."
+    : "OFF désactive l’automatisme et demande l’arrêt physique dès le prochain passage du collecteur, même si la température est sous le seuil.";
+  byId("thermostat-safety-row").hidden = !enabled;
+  byId("thermostat-safety").checked = false;
+  byId("thermostat-cancel").disabled = false;
+  byId("thermostat-dialog").showModal();
+  startThermostatCountdown();
+}
+
+function hideThermostatDialog() {
+  stopThermostatCountdown();
+  thermostatCountdownReady = false;
+  const dialog = byId("thermostat-dialog");
+  if (dialog.open) {
+    dialog.close();
+  }
+  byId("thermostat-confirm").disabled = true;
+  byId("thermostat-cancel").disabled = false;
+  byId("thermostat-safety").checked = false;
+}
+
+function cancelThermostat() {
+  if (thermostatSending) {
+    return;
+  }
+  hideThermostatDialog();
+  thermostatTarget = null;
+}
+
+async function confirmThermostat() {
+  if (byId("thermostat-confirm").disabled || thermostatSending || thermostatTarget === null) {
+    return;
+  }
+  const target = thermostatTarget;
+  if (target && !byId("thermostat-safety").checked) {
+    return;
+  }
+  const targetUnsafe = thermostatState && target && (
+    thermostatState.delta === null
+    || thermostatState.delta === undefined
+    || thermostatState.threshold === null
+    || thermostatState.threshold === undefined
+    || thermostatSetpointOutOfBounds(thermostatState)
+    || activeAlarms.length > 0
+  );
+  if (!thermostatState || !thermostatState.allow_writes || targetUnsafe) {
+    hideThermostatDialog();
+    setThermostatFeedback("La commande est annulée : les conditions de sécurité ne sont plus remplies.", "error");
+    return;
+  }
+  thermostatSending = true;
+  byId("thermostat-confirm").disabled = true;
+  byId("thermostat-cancel").disabled = true;
+  updateThermostatControls();
+  try {
+    const result = await api("/api/v1/thermostat", {
+      method: "POST",
+      body: JSON.stringify({ enabled: target }),
+    });
+    hideThermostatDialog();
+    thermostatPollId = result.command_id;
+    setThermostatFeedback(`Demande ${target ? "ON" : "OFF"} #${result.command_id} enregistrée. Elle n’est pas encore appliquée par le collecteur.`);
+    await refreshThermostat();
+    pollThermostatCommand(result.command_id, target);
+  } catch (error) {
+    hideThermostatDialog();
+    setThermostatFeedback(error.message, "error");
+  } finally {
+    thermostatSending = false;
+    thermostatTarget = null;
+    updateThermostatControls();
+  }
+}
+
+async function pollThermostatCommand(commandId, target, attempt = 0) {
+  thermostatPollId = commandId;
+  try {
+    const state = await api("/api/v1/thermostat");
+    if (thermostatPollId !== commandId) {
+      return;
+    }
+    thermostatState = state;
+    const command = state.latest_command;
+    if (!command || command.id !== commandId) {
+      throw new Error("Commande ON/OFF introuvable dans l’historique.");
+    }
+    if (finalCommandStatuses.has(command.status)) {
+      thermostatPollId = null;
+      renderThermostat();
+      if (command.status === "applied") {
+        let detail = {};
+        try {
+          detail = JSON.parse(command.response || "{}");
+        } catch {
+          detail = {};
+        }
+        if (target && detail.started === true) {
+          setThermostatFeedback("ON appliqué : automatisme armé et démarrage demandé. La confirmation du module ne prouve pas à elle seule la présence de flamme.", "success");
+        } else if (target) {
+          setThermostatFeedback("ON appliqué : automatisme armé, sans démarrage immédiat (seuil non franchi ou poêle déjà actif).", "success");
+        } else if (detail.stopped === false) {
+          setThermostatFeedback("OFF appliqué : automatisme désactivé et poêle déjà arrêté.", "success");
+        } else {
+          setThermostatFeedback("OFF appliqué : automatisme désactivé et arrêt demandé.", "success");
+        }
+      } else {
+        setThermostatFeedback(`Commande ON/OFF #${commandId} : ${command.status}. Vérifiez le poêle physiquement ; aucune répétition automatique n’a été faite.`, "error");
+      }
+      await refreshDashboard();
+      return;
+    }
+    renderThermostat();
+  } catch (error) {
+    if (thermostatPollId !== commandId) {
+      return;
+    }
+    setThermostatFeedback(`Suivi de la commande #${commandId} interrompu : ${error.message}`, "error");
+  }
+  if (thermostatPollId !== commandId) {
+    return;
+  }
+  if (attempt >= 30) {
+    thermostatPollId = null;
+    setThermostatFeedback(`Statut de la commande #${commandId} toujours indisponible. Vérifiez le poêle physiquement.`, "error");
+    updateThermostatControls();
+    return;
+  }
+  window.setTimeout(() => {
+    if (thermostatPollId === commandId) {
+      pollThermostatCommand(commandId, target, attempt + 1);
+    }
+  }, 2000);
 }
 
 async function refreshDashboard() {
@@ -809,6 +1073,95 @@ async function loadPelletUsage() {
   }
 }
 
+function renderStoveConfig(payload) {
+  const container = byId("config-sections");
+  container.replaceChildren();
+  for (const section of payload.sections) {
+    const article = document.createElement("article");
+    article.className = "card config-section";
+    const title = document.createElement("h3");
+    title.textContent = section.title;
+    article.appendChild(title);
+    const updated = document.createElement("p");
+    updated.className = "muted config-updated";
+    updated.textContent = section.updated_at
+      ? `Dernière lecture : ${formatDate(section.updated_at)}`
+      : "Aucune lecture enregistrée.";
+    article.appendChild(updated);
+    if (section.rows.length === 0) {
+      const empty = document.createElement("p");
+      empty.className = "muted";
+      empty.textContent = "Aucune donnée collectée dans cette catégorie.";
+      article.appendChild(empty);
+    } else {
+      const list = document.createElement("dl");
+      list.className = "config-list";
+      for (const row of section.rows) {
+        const item = document.createElement("div");
+        item.className = "config-item";
+        const label = document.createElement("dt");
+        label.textContent = row.label;
+        const register = document.createElement("span");
+        register.className = "config-register";
+        register.textContent = row.register === "env" ? "Variable Docker" : `Registre ${row.register}`;
+        label.appendChild(register);
+        const value = document.createElement("dd");
+        value.textContent = row.value;
+        if (row.note) {
+          const note = document.createElement("span");
+          note.className = "config-note";
+          note.textContent = row.note;
+          value.appendChild(note);
+        }
+        item.append(label, value);
+        list.appendChild(item);
+      }
+      article.appendChild(list);
+    }
+    container.appendChild(article);
+  }
+
+  const unavailable = byId("config-unavailable");
+  unavailable.replaceChildren();
+  for (const item of payload.unavailable) {
+    const article = document.createElement("article");
+    article.className = "config-unavailable-item";
+    const label = document.createElement("strong");
+    label.textContent = item.label;
+    const reason = document.createElement("p");
+    reason.textContent = item.reason;
+    article.append(label, reason);
+    unavailable.appendChild(article);
+  }
+  const collected = payload.sections.some((section) => section.updated_at);
+  byId("config-summary").textContent = collected
+    ? `${payload.sections.length} sections · consultation seule`
+    : "Aucune configuration du poêle collectée pour le moment.";
+}
+
+async function loadStoveConfig() {
+  if (configInProgress) {
+    return;
+  }
+  configInProgress = true;
+  const button = byId("refresh-config");
+  const error = byId("config-error");
+  button.disabled = true;
+  error.hidden = true;
+  byId("config-summary").textContent = "Chargement de la configuration…";
+  try {
+    const payload = await api("/api/v1/stove-config");
+    renderStoveConfig(payload);
+  } catch (requestError) {
+    error.textContent = requestError.message;
+    error.hidden = false;
+    byId("config-summary").textContent = "Chargement impossible.";
+  } finally {
+    button.disabled = false;
+    configInProgress = false;
+  }
+}
+
 function selectTab(name, focus = false) {
   activeTab = name;
   for (const tab of document.querySelectorAll("[data-tab]")) {
@@ -819,7 +1172,7 @@ function selectTab(name, focus = false) {
       tab.focus();
     }
   }
-  for (const panel of ["dashboard", "history", "pellets", "schedules"]) {
+  for (const panel of ["dashboard", "history", "pellets", "config", "schedules"]) {
     byId(panel).hidden = panel !== name;
   }
   if (name === "schedules") {
@@ -829,6 +1182,8 @@ function selectTab(name, focus = false) {
     loadHistory();
   } else if (name === "pellets") {
     loadPelletUsage();
+  } else if (name === "config") {
+    loadStoveConfig();
   }
 }
 
@@ -851,6 +1206,16 @@ byId("refresh-history").addEventListener("click", loadHistory);
 byId("history-period").addEventListener("change", loadHistory);
 byId("refresh-pellets").addEventListener("click", loadPelletUsage);
 byId("pellet-season").addEventListener("change", loadPelletUsage);
+byId("refresh-config").addEventListener("click", loadStoveConfig);
+byId("thermostat-on").addEventListener("click", () => openThermostatDialog(true));
+byId("thermostat-off").addEventListener("click", () => openThermostatDialog(false));
+byId("thermostat-cancel").addEventListener("click", cancelThermostat);
+byId("thermostat-confirm").addEventListener("click", confirmThermostat);
+byId("thermostat-safety").addEventListener("change", updateThermostatConfirm);
+byId("thermostat-dialog").addEventListener("cancel", (event) => {
+  event.preventDefault();
+  cancelThermostat();
+});
 byId("schedule-form").addEventListener("submit", createSchedule);
 byId("schedule-list").addEventListener("click", deleteSchedule);
 byId("setpoint-minus").addEventListener("click", () => changeSetpoint(-1));
@@ -889,24 +1254,33 @@ document.addEventListener("visibilitychange", () => {
   if (!document.hidden) {
     refreshDashboard();
     loadConfig();
+    refreshThermostat();
     if (activeTab === "history") {
       loadHistory();
     }
     if (activeTab === "pellets") {
       loadPelletUsage();
     }
+    if (activeTab === "config") {
+      loadStoveConfig();
+    }
   }
 });
 
 refreshDashboard();
 loadConfig();
+refreshThermostat();
 window.setInterval(() => {
   refreshDashboard();
   loadConfig();
+  refreshThermostat();
   if (activeTab === "history") {
     loadHistory();
   }
   if (activeTab === "pellets") {
     loadPelletUsage();
+  }
+  if (activeTab === "config") {
+    loadStoveConfig();
   }
 }, 30000);

@@ -82,6 +82,20 @@ class RavelliClientTests(unittest.TestCase):
             },
         )
 
+    def test_set_power_uses_documented_key_022(self) -> None:
+        for on in (True, False):
+            with self.subTest(on=on):
+                self.server.responses.append({"payload": {"result": True}})
+                self.client.set_power(on)
+                request = self.server.requests[-1]
+                self.assertEqual(request["path"], "/ajax/get-registers")
+                self.assertEqual(
+                    parse_qs(request["body"]),
+                    {"key": ["022"], "status": [str(int(on))]},
+                )
+        with self.assertRaises(ValueError):
+            self.client.set_power(1)
+
     def test_unsafe_writes_are_rejected_before_http(self) -> None:
         for register, value in ((49, 21), (50, 0), (50, 29), (50, 40)):
             with self.subTest(register=register, value=value):

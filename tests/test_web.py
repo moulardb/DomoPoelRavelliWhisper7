@@ -32,12 +32,38 @@ class WebTests(unittest.TestCase):
         self.assertEqual(len(self.parser.ids), len(set(self.parser.ids)))
         references = set(re.findall(r'byId\("([^"]+)"\)', self.javascript))
         self.assertFalse(references - set(self.parser.ids))
-        self.assertTrue({"dashboard", "history", "pellets", "schedules"}.issubset(self.parser.ids))
+        self.assertTrue({"dashboard", "history", "pellets", "config", "schedules"}.issubset(self.parser.ids))
 
     def test_tab_controls_reference_existing_panels(self) -> None:
         controls = re.findall(r'id="tab-[^"]+"[^>]*aria-controls="([^"]+)"', self.html)
-        self.assertCountEqual(controls, ["dashboard", "history", "pellets", "schedules"])
+        self.assertCountEqual(controls, ["dashboard", "history", "pellets", "config", "schedules"])
         self.assertTrue(set(controls).issubset(self.parser.ids))
+
+    def test_thermostat_controls_are_disabled_and_on_requires_safety(self) -> None:
+        for element_id in ("thermostat-on", "thermostat-off", "thermostat-confirm"):
+            with self.subTest(element_id=element_id):
+                match = re.search(rf'<button id="{element_id}"[^>]*>', self.html)
+                self.assertIsNotNone(match)
+                self.assertIn("disabled", match.group(0))
+        self.assertIn('id="thermostat-safety" type="checkbox"', self.html)
+        self.assertIn("strictement inférieure à la consigne moins le delta", self.javascript)
+        self.assertIn("THERMOSTAT_DELTA", self.javascript)
+        self.assertIn("pollThermostatCommand", self.javascript)
+        self.assertIn(
+            'byId("thermostat-off").disabled = !writesEnabled || thermostatSending || offPending;',
+            self.javascript,
+        )
+        self.assertIn("thermostatPollId !== commandId", self.javascript)
+
+    def test_config_panel_is_read_only(self) -> None:
+        match = re.search(r'<section id="config".*?</section>', self.html, re.DOTALL)
+        self.assertIsNotNone(match)
+        panel = match.group(0)
+        self.assertIn("Consultation uniquement", panel)
+        self.assertNotIn("<form", panel)
+        self.assertNotIn("<input", panel)
+        self.assertIn('id="config-sections"', panel)
+        self.assertIn("loadStoveConfig", self.javascript)
 
     def test_pellet_tab_documents_theoretical_estimate_and_manual_sacks(self) -> None:
         self.assertIn('id="pellet-season"', self.html)
