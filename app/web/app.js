@@ -39,6 +39,9 @@ const errorNames = {
   "temperature is outside allowed bounds": "La température est hors des limites autorisées.",
   "season must be an integer": "La saison doit être une année valide.",
   "season must be an integer between 2000 and 2100": "La saison doit être comprise entre 2000 et 2100.",
+  "poll_interval_seconds must be an integer": "L’intervalle doit être un nombre entier.",
+  "poll_interval_seconds must be within 1..60": "L’intervalle doit être compris entre 1 et 60 secondes.",
+  "poll_interval_seconds is required": "L’intervalle est requis.",
   thermostat_delta_required: "L’armement nécessite une valeur delta valide dans le registre 9 du poêle.",
   "thermostat command already pending": "Une commande du poêle est déjà en attente.",
   "thermostat already enabled": "L’automatisme est déjà armé.",
@@ -53,6 +56,7 @@ let alarmsRefreshSucceeded = false;
 let activeTab = "dashboard";
 let refreshInProgress = false;
 let historyInProgress = false;
+let historyExportInProgress = false;
 let historyMeasurements = [];
 let historyPeriod = "day";
 let historyResizeFrame = null;
@@ -66,6 +70,10 @@ let thermostatTarget = false;
 let thermostatSending = false;
 let thermostatPollId = null;
 let configInProgress = false;
+let refreshSettingsDirty = false;
+let refreshSettingsSaving = false;
+let refreshTimerId = null;
+let refreshTimerSeconds = null;
 
 async function api(path, options = {}) {
   const headers = { Accept: "application/json", ...(options.headers || {}) };
@@ -525,13 +533,11 @@ async function refreshDashboard() {
     if (state) {
       byId("ambient-temperature").textContent = formatTemperature(state.ambient_temperature);
       byId("setpoint").textContent = formatTemperature(state.setpoint);
-      byId("stove-state").textContent = stateNames[state.status] || state.status || "Inconnu";
       byId("measured-at").textContent = formatDate(state.captured_at);
       byId("last-update").textContent = `Dernière mesure : ${formatDate(state.captured_at)}`;
     } else {
       byId("ambient-temperature").textContent = "-- °C";
       byId("setpoint").textContent = "-- °C";
-      byId("stove-state").textContent = "Inconnu";
       byId("measured-at").textContent = "Non disponible";
       byId("last-update").textContent = "Dernière mesure indisponible";
     }
@@ -564,6 +570,66 @@ function updateSchedulerNotice() {
   notice.hidden = false;
 }
 
+function refreshIntervalSeconds() {
+  const value = currentConfig && currentConfig.poll_interval_seconds;
+  return Number.isInteger(value) && value >= 1 && value <= 60 ? value : 30;
+}
+
+function setRefreshSettingsFeedback(text, kind = "pending") {
+  const feedback = byId("refresh-settings-feedback");
+  feedback.textContent = text;
+  feedback.className = `setpoint-feedback feedback-${kind}`;
+}
+
+function updateRefreshInterval() {
+  const seconds = refreshIntervalSeconds();
+  const input = byId("poll-interval");
+  if (!refreshSettingsDirty && !refreshSettingsSaving) {
+    input.value = String(seconds);
+  }
+  byId("refresh-interval-footer").textContent = `Actualisation automatique : ${seconds} s.`;
+  scheduleRefresh(seconds);
+}
+
+async function saveRefreshSettings(event) {
+  event.preventDefault();
+  if (refreshSettingsSaving) {
+    return;
+  }
+  const input = byId("poll-interval");
+  const seconds = Number(input.value);
+  if (!Number.isInteger(seconds) || seconds < 1 || seconds > 60) {
+    setRefreshSettingsFeedback("Saisissez un intervalle entier entre 1 et 60 secondes.", "error");
+    return;
+  }
+  refreshSettingsSaving = true;
+  refreshSettingsDirty = true;
+  const button = byId("save-refresh-settings");
+  button.disabled = true;
+  input.disabled = true;
+  setRefreshSettingsFeedback("Enregistrement…", "pending");
+  try {
+    const payload = await api("/api/v1/config", {
+      method: "POST",
+      body: JSON.stringify({ poll_interval_seconds: seconds }),
+    });
+    currentConfig = payload;
+    refreshSettingsDirty = false;
+    setRefreshSettingsFeedback(`Intervalle enregistré : ${seconds} s.`, "success");
+    updateSchedulerNotice();
+    updateRefreshInterval();
+    updateSetpointControls();
+    updateThermostatControls();
+  } catch (error) {
+    setRefreshSettingsFeedback(error.message, "error");
+  } finally {
+    refreshSettingsSaving = false;
+    button.disabled = false;
+    input.disabled = false;
+    updateRefreshInterval();
+  }
+}
+
 async function loadConfig() {
   try {
     currentConfig = await api("/api/v1/config");
@@ -571,6 +637,7 @@ async function loadConfig() {
     temperature.min = String(currentConfig.setpoint_min);
     temperature.max = String(currentConfig.setpoint_max);
     updateSchedulerNotice();
+    updateRefreshInterval();
   } catch (error) {
     showMessage(error.message);
   }
@@ -816,20 +883,62 @@ function renderHistory() {
   drawHistoryChart(points);
 }
 
+function updateHistoryActions() {
+  const busy = historyInProgress || historyExportInProgress;
+  byId("refresh-history").disabled = busy;
+  byId("history-period").disabled = busy;
+  byId("export-history").disabled = busy;
+}
+
+async function exportHistory() {
+  if (historyInProgress || historyExportInProgress) {
+    return;
+  }
+  historyExportInProgress = true;
+  updateHistoryActions();
+  const error = byId("history-error");
+  const period = byId("history-period").value;
+  error.hidden = true;
+  try {
+    const response = await fetch(`/api/v1/measurements.csv?period=${encodeURIComponent(period)}`, {
+      headers: { Accept: "text/csv" },
+      credentials: "same-origin",
+    });
+    if (!response.ok) {
+      const payload = await response.json().catch(() => null);
+      const code = payload && payload.error ? payload.error : `HTTP ${response.status}`;
+      throw new Error(errorNames[code] || code);
+    }
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `domopoel-history-${period}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+  } catch (requestError) {
+    error.textContent = requestError.message;
+    error.hidden = false;
+  } finally {
+    historyExportInProgress = false;
+    updateHistoryActions();
+  }
+}
+
 async function loadHistory() {
-  if (historyInProgress) {
+  if (historyInProgress || historyExportInProgress) {
     return;
   }
   historyInProgress = true;
-  const button = byId("refresh-history");
+  updateHistoryActions();
   const selector = byId("history-period");
   const error = byId("history-error");
   const period = selector.value;
   const periodName = periodNames[period] || period;
   const periodChanged = period !== historyPeriod;
   historyPeriod = period;
-  button.disabled = true;
-  selector.disabled = true;
   error.hidden = true;
   if (periodChanged) {
     historyMeasurements = [];
@@ -847,9 +956,8 @@ async function loadHistory() {
     error.hidden = false;
     byId("history-summary").textContent = `${periodName} · chargement impossible.`;
   } finally {
-    button.disabled = false;
-    selector.disabled = false;
     historyInProgress = false;
+    updateHistoryActions();
   }
 }
 
@@ -1059,6 +1167,7 @@ function selectTab(name, focus = false) {
   } else if (name === "pellets") {
     loadPelletUsage();
   } else if (name === "config") {
+    loadConfig();
     loadStoveConfig();
   }
 }
@@ -1079,10 +1188,16 @@ for (const [index, tab] of tabs.entries()) {
 
 byId("refresh").addEventListener("click", refreshDashboard);
 byId("refresh-history").addEventListener("click", loadHistory);
+byId("export-history").addEventListener("click", exportHistory);
 byId("history-period").addEventListener("change", loadHistory);
 byId("refresh-pellets").addEventListener("click", loadPelletUsage);
 byId("pellet-season").addEventListener("change", loadPelletUsage);
 byId("refresh-config").addEventListener("click", loadStoveConfig);
+byId("refresh-settings-form").addEventListener("submit", saveRefreshSettings);
+byId("poll-interval").addEventListener("input", () => {
+  refreshSettingsDirty = true;
+  setRefreshSettingsFeedback("");
+});
 byId("thermostat-action").addEventListener("click", handleThermostatAction);
 byId("schedule-form").addEventListener("submit", createSchedule);
 byId("schedule-list").addEventListener("click", deleteSchedule);
@@ -1129,10 +1244,7 @@ document.addEventListener("visibilitychange", () => {
   }
 });
 
-refreshDashboard();
-loadConfig();
-refreshThermostat();
-window.setInterval(() => {
+function refreshPeriodically() {
   refreshDashboard();
   loadConfig();
   refreshThermostat();
@@ -1145,4 +1257,20 @@ window.setInterval(() => {
   if (activeTab === "config") {
     loadStoveConfig();
   }
-}, 30000);
+}
+
+function scheduleRefresh(seconds) {
+  if (refreshTimerId !== null && refreshTimerSeconds === seconds) {
+    return;
+  }
+  if (refreshTimerId !== null) {
+    window.clearInterval(refreshTimerId);
+  }
+  refreshTimerSeconds = seconds;
+  refreshTimerId = window.setInterval(refreshPeriodically, seconds * 1000);
+}
+
+refreshDashboard();
+loadConfig();
+refreshThermostat();
+scheduleRefresh(refreshIntervalSeconds());

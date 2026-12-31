@@ -28,6 +28,21 @@ class DatabaseTests(unittest.TestCase):
         state = StoveState.from_payload(fixture("model8_category2.json"))
         return measurement_record(state, fixture("model8_status.json"), captured_at)
 
+    def test_poll_interval_defaults_and_persists(self) -> None:
+        self.assertEqual(self.database.get_poll_interval(), 30)
+        self.database.set_poll_interval(1)
+        self.assertEqual(self.database.get_poll_interval(), 1)
+        self.database.set_poll_interval(60)
+        reopened = Database(self.database.path)
+        self.assertEqual(reopened.get_poll_interval(), 60)
+
+    def test_poll_interval_validation(self) -> None:
+        for value in (0, -1, 61, 1.5, "30", True, None):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    self.database.set_poll_interval(value)
+        self.assertEqual(self.database.get_poll_interval(), 30)
+
     def test_measurement_roundtrip(self) -> None:
         measurement_id = self.database.insert_measurement(self.record())
         self.assertGreater(measurement_id, 0)

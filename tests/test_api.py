@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import base64
+import csv
+import io
 import json
 import tempfile
 import threading
@@ -122,6 +124,10 @@ class ApiTests(unittest.TestCase):
         for marker in (
             b'id="status-icon"',
             b'id="history-chart"',
+            b'id="export-history"',
+            b'id="refresh-settings-form"',
+            b'id="poll-interval"',
+            b'id="refresh-interval-footer"',
             b'id="tab-pellets"',
             b'id="pellet-usage-body"',
             b'id="tab-config"',
@@ -137,8 +143,8 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(headers.get("X-Content-Type-Options"), "nosniff")
         self.assertIn("default-src 'self'", headers.get("Content-Security-Policy", ""))
         for path, marker in (
-            ("/styles.css?v=8", b".header"),
-            ("/app.js?v=8", b"refreshDashboard"),
+            ("/styles.css?v=10", b".header"),
+            ("/app.js?v=10", b"refreshDashboard"),
         ):
             with self.subTest(path=path):
                 status, _, body = self.raw_request(path, authorization)
@@ -335,6 +341,75 @@ class ApiTests(unittest.TestCase):
             status, payload = self.request("GET", "/api/v1/measurements?period=all")
             self.assertEqual(status, 400)
             self.assertEqual(payload["error"], "period must be day, week, month or year")
+
+    def test_measurements_csv_export_is_chronological_and_authenticated(self) -> None:
+        self.start()
+        state = StoveState.from_payload(fixture("model8_category2.json"))
+        system = fixture("model8_status.json")
+        first = measurement_record(state, system, "2026-12-23T11:00:00+00:00")
+        first["ambient_temperature"] = 17.0
+        second = measurement_record(state, system, "2026-12-23T12:00:00+00:00")
+        second["ambient_temperature"] = 19.0
+        second["alarm_text"] = 'AL, "7"'
+        previous_day = measurement_record(state, system, "2026-12-22T12:00:00+00:00")
+        for record in (second, previous_day, first):
+            self.database.insert_measurement(record)
+
+        with patch("app.history.datetime", FixedDateTime):
+            status, headers, body = self.raw_request(
+                "/api/v1/measurements.csv?period=day", "Bearer test-token"
+            )
+        self.assertEqual(status, 200)
+        self.assertEqual(headers.get_content_type(), "text/csv")
+        self.assertEqual(
+            headers.get("Content-Disposition"),
+            'attachment; filename="domopoel-history-day.csv"',
+        )
+        rows = list(csv.DictReader(io.StringIO(body.decode("utf-8-sig"))))
+        self.assertEqual(
+            [row["captured_at"] for row in rows],
+            [first["captured_at"], second["captured_at"]],
+        )
+        self.assertEqual(rows[0]["ambient_temperature"], "17.0")
+        self.assertEqual(rows[1]["alarm_text"], 'AL, "7"')
+        self.assertNotIn("raw_json", rows[0])
+
+        status, _, _ = self.raw_request("/api/v1/measurements.csv?period=day")
+        self.assertEqual(status, 401)
+        with patch("app.history.datetime", FixedDateTime):
+            status, _, body = self.raw_request(
+                "/api/v1/measurements.csv?period=all", "Bearer test-token"
+            )
+        self.assertEqual(status, 400)
+        self.assertEqual(json.loads(body)["error"], "period must be day, week, month or year")
+
+    def test_poll_interval_config_is_validated_and_persisted(self) -> None:
+        self.start(allow_writes=False)
+        status, payload = self.request("GET", "/api/v1/config")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["poll_interval_seconds"], 30)
+        self.assertEqual(payload["poll_interval_min"], 1)
+        self.assertEqual(payload["poll_interval_max"], 60)
+        self.assertEqual(payload["poll_interval_default"], 30)
+
+        status, payload = self.request(
+            "POST", "/api/v1/config", {"poll_interval_seconds": 1}
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["poll_interval_seconds"], 1)
+        self.assertEqual(self.database.get_poll_interval(), 1)
+        self.assertEqual(Database(self.db_path).get_poll_interval(), 1)
+
+        for value in (0, 61, 1.5, True, None):
+            with self.subTest(value=value):
+                status, payload = self.request(
+                    "POST", "/api/v1/config", {"poll_interval_seconds": value}
+                )
+                self.assertEqual(status, 400)
+                self.assertIn("poll_interval_seconds", payload["error"])
+        status, payload = self.request("POST", "/api/v1/config", {})
+        self.assertEqual(status, 400)
+        self.assertEqual(self.database.get_poll_interval(), 1)
 
     def test_thermostat_api_requires_delta_for_on_but_allows_off(self) -> None:
         self.start(allow_writes=True)

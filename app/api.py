@@ -13,9 +13,16 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from .config import Config, SETPOINT_MAX, SETPOINT_MIN
+from .config import (
+    Config,
+    DEFAULT_POLL_INTERVAL,
+    MAX_POLL_INTERVAL,
+    MIN_POLL_INTERVAL,
+    SETPOINT_MAX,
+    SETPOINT_MIN,
+)
 from .db import Database
-from .history import period_bounds
+from .history import measurements_csv, period_bounds
 from .models import StoveState
 from .pellets import build_pellet_report
 from .stove_config import build_stove_config
@@ -100,6 +107,19 @@ def create_server(config: Config, database: Database, host: str | None = None, p
                 if parsed.path == "/api/v1/state":
                     state = database.latest_measurement()
                     self._send(200 if state else 404, state or {"error": "no_measurement"})
+                elif parsed.path == "/api/v1/measurements.csv":
+                    period = query.get("period", ["day"])[0]
+                    start, end = period_bounds(period, config.timezone)
+                    self._send(
+                        200,
+                        measurements_csv(database.list_history(start, end)),
+                        "text/csv; charset=utf-8",
+                        extra_headers={
+                            "Content-Disposition": (
+                                f'attachment; filename="domopoel-history-{period}.csv"'
+                            )
+                        },
+                    )
                 elif parsed.path == "/api/v1/measurements":
                     period = query.get("period", [None])[0]
                     if period is None:
@@ -128,7 +148,7 @@ def create_server(config: Config, database: Database, host: str | None = None, p
                         build_pellet_report(
                             database,
                             config.timezone,
-                            config.poll_interval,
+                            database.get_poll_interval(),
                             season,
                         ),
                     )
@@ -148,16 +168,7 @@ def create_server(config: Config, database: Database, host: str | None = None, p
                         build_stove_config(database),
                     )
                 elif parsed.path == "/api/v1/config":
-                    self._send(
-                        200,
-                        {
-                            "allow_writes": config.allow_writes,
-                            "scheduler_enabled": config.scheduler_enabled,
-                            "setpoint_min": SETPOINT_MIN,
-                            "setpoint_max": SETPOINT_MAX,
-                            "timezone": str(config.timezone),
-                        },
-                    )
+                    self._send(200, self._config_state())
                 else:
                     self._send(404, {"error": "not_found"})
             except ValueError as error:
@@ -182,7 +193,9 @@ def create_server(config: Config, database: Database, host: str | None = None, p
                 return
             try:
                 payload = self._json_body()
-                if parsed.path == "/api/v1/setpoint":
+                if parsed.path == "/api/v1/config":
+                    self._set_config(payload)
+                elif parsed.path == "/api/v1/setpoint":
                     self._setpoint(payload)
                 elif parsed.path == "/api/v1/thermostat":
                     self._set_thermostat(payload)
@@ -209,6 +222,25 @@ def create_server(config: Config, database: Database, host: str | None = None, p
                 self._send(204, None)
             else:
                 self._send(404, {"error": "not_found"})
+
+        def _config_state(self) -> dict[str, Any]:
+            return {
+                "allow_writes": config.allow_writes,
+                "scheduler_enabled": config.scheduler_enabled,
+                "setpoint_min": SETPOINT_MIN,
+                "setpoint_max": SETPOINT_MAX,
+                "timezone": str(config.timezone),
+                "poll_interval_seconds": database.get_poll_interval(),
+                "poll_interval_min": MIN_POLL_INTERVAL,
+                "poll_interval_max": MAX_POLL_INTERVAL,
+                "poll_interval_default": DEFAULT_POLL_INTERVAL,
+            }
+
+        def _set_config(self, payload: dict[str, Any]) -> None:
+            if set(payload) != {"poll_interval_seconds"}:
+                raise ValueError("poll_interval_seconds is required")
+            database.set_poll_interval(payload["poll_interval_seconds"])
+            self._send(200, self._config_state())
 
         def _setpoint(self, payload: dict[str, Any]) -> None:
             temperature = payload.get("temperature")
@@ -395,6 +427,7 @@ def create_server(config: Config, database: Database, host: str | None = None, p
             payload: Any,
             content_type: str = "application/json; charset=utf-8",
             authenticate: bool = False,
+            extra_headers: dict[str, str] | None = None,
         ) -> None:
             if payload is None:
                 body = b""
@@ -420,6 +453,8 @@ def create_server(config: Config, database: Database, host: str | None = None, p
                 self.send_header("WWW-Authenticate", f'Basic realm="{realm}", charset="UTF-8"')
             if body:
                 self.send_header("Content-Type", content_type)
+            for name, value in (extra_headers or {}).items():
+                self.send_header(name, value)
             self.end_headers()
             if body:
                 self.wfile.write(body)

@@ -62,6 +62,7 @@ button:disabled {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: nowrap;
   gap: 1rem;
   padding-block: 1.25rem;
 }
@@ -75,8 +76,15 @@ button:disabled {
   font-size: clamp(1.55rem, 4vw, 2.15rem);
 }
 
+.header-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 .header-actions {
   display: flex;
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 0.75rem;
 }
@@ -89,6 +97,7 @@ button:disabled {
   color: #ffffff;
   padding: 0.55rem 0.8rem;
   font-weight: 700;
+  white-space: nowrap;
 }
 
 .logout-button:hover {
@@ -111,6 +120,7 @@ button:disabled {
   border-radius: 999px;
   padding: 0.55rem 1rem;
   font-weight: 800;
+  white-space: nowrap;
 }
 
 .status-icon {
@@ -206,6 +216,13 @@ select:focus-visible {
   font-size: 1.35rem;
 }
 
+.section-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 0.5rem;
+}
+
 .muted {
   color: var(--muted);
 }
@@ -263,7 +280,7 @@ select:focus-visible {
 
 .state-details {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: 1fr;
   gap: 1rem;
   margin: 0;
 }
@@ -284,6 +301,12 @@ select:focus-visible {
   border: 1px solid transparent;
   padding: 0.65rem 1rem;
   font-weight: 750;
+}
+
+.button-small {
+  min-height: 2.25rem;
+  padding: 0.4rem 0.65rem;
+  font-size: 0.85rem;
 }
 
 .button-primary {
@@ -700,7 +723,8 @@ select:focus-visible {
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 0.75rem 1rem;
-  margin-top: 1rem;
+  margin-top: 0;
+  margin-bottom: 1rem;
   border: 1px solid var(--border);
   border-radius: 1rem;
   background: var(--surface);
@@ -747,6 +771,35 @@ select:focus-visible {
 
 .thermostat-feedback:empty {
   display: none;
+}
+
+.refresh-settings-form {
+  margin-bottom: 1rem;
+}
+
+.refresh-settings-form h3 {
+  margin-top: 0;
+}
+
+.refresh-settings-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem;
+}
+
+.refresh-settings-row label {
+  font-weight: 700;
+}
+
+.refresh-settings-row input {
+  width: 7rem;
+  min-height: 2.75rem;
+  border: 1px solid #b8c3ca;
+  border-radius: 0.55rem;
+  background: #ffffff;
+  color: var(--text);
+  padding: 0.45rem 0.65rem;
 }
 
 .config-sections,
@@ -839,12 +892,35 @@ select:focus-visible {
 
   .header-content {
     min-height: 6rem;
+    gap: 0.5rem;
   }
 
   .header-actions {
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.35rem;
+  }
+
+  .status {
+    min-width: 0;
+    padding: 0.45rem 0.65rem;
+    font-size: 0.8rem;
+  }
+
+  .logout-button {
+    padding: 0.45rem 0.55rem;
+    font-size: 0.75rem;
+  }
+
+  .refresh-settings-row {
+    align-items: stretch;
     flex-direction: column;
-    align-items: flex-end;
-    gap: 0.45rem;
+  }
+
+  .refresh-settings-row input,
+  .refresh-settings-row .button {
+    width: 100%;
   }
 
   .tabs {
@@ -911,22 +987,47 @@ select:focus-visible {
 
 @media (max-width: 420px) {
   .header-content {
-    align-items: flex-start;
+    align-items: center;
+    gap: 0.35rem;
   }
 
   .header h1 {
-    font-size: 1.35rem;
+    font-size: clamp(1.15rem, 5vw, 1.35rem);
+  }
+
+  .header-title .eyebrow {
+    font-size: 0.65rem;
+  }
+
+  .header-actions {
+    gap: 0.25rem;
   }
 
   .status {
     min-width: auto;
-    padding-inline: 0.75rem;
+    gap: 0.3rem;
+    padding-inline: 0.5rem;
+    font-size: 0.72rem;
+  }
+
+  .status-icon {
+    width: 1rem;
+    height: 1rem;
   }
 
   .logout-button {
-    min-height: 2.5rem;
-    padding: 0.4rem 0.6rem;
-    font-size: 0.8rem;
+    min-height: 2.25rem;
+    padding: 0.35rem 0.45rem;
+    font-size: 0.68rem;
+  }
+
+  .section-actions {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .section-actions .button {
+    flex: 1 1 auto;
   }
 
   .tab {

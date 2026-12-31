@@ -21,7 +21,6 @@ def make_config(db_path: Path, **overrides) -> Config:
         "mode": "once",
         "stove_host": "module.test",
         "db_path": db_path,
-        "poll_interval": 30.0,
         "request_timeout": 1.0,
         "api_host": "127.0.0.1",
         "api_port": 8080,
