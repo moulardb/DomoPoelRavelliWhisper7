@@ -53,8 +53,10 @@
       <span id="thermostat-threshold" class="muted">Lecture des paramètres…</span>
     </div>
     <div class="thermostat-actions">
-      <button id="thermostat-on" class="button button-primary" type="button" disabled>ON</button>
-      <button id="thermostat-off" class="button button-danger" type="button" disabled>OFF</button>
+      <span id="thermostat-toggle-value" class="thermostat-toggle-value">OFF</span>
+      <button id="thermostat-toggle" class="thermostat-toggle" type="button" role="switch" aria-checked="false" aria-label="Activer la régulation automatique" disabled>
+        <span class="thermostat-toggle-thumb" aria-hidden="true"></span>
+      </button>
     </div>
     <p id="thermostat-feedback" class="thermostat-feedback" aria-live="polite"></p>
   </section>
@@ -283,20 +285,6 @@
     <div class="dialog-actions">
       <button id="setpoint-cancel" class="button button-secondary" type="button">Annuler</button>
       <button id="setpoint-confirm" class="button button-primary" type="button" disabled>Confirmer (3 s)</button>
-    </div>
-  </dialog>
-
-  <dialog id="thermostat-dialog" class="confirm-dialog" aria-labelledby="thermostat-dialog-title">
-    <h2 id="thermostat-dialog-title">Confirmer la commande ON/OFF</h2>
-    <p id="thermostat-dialog-text"></p>
-    <label id="thermostat-safety-row" class="thermostat-safety">
-      <input id="thermostat-safety" type="checkbox">
-      <span>Je confirme que la pièce, le conduit, le réservoir de granulés et l’installation sont sûrs pour un démarrage automatique.</span>
-    </label>
-    <p class="muted">Le bouton de confirmation sera disponible dans 3 secondes. Aucune commande n’est envoyée avant votre validation.</p>
-    <div class="dialog-actions">
-      <button id="thermostat-cancel" class="button button-secondary" type="button">Annuler</button>
-      <button id="thermostat-confirm" class="button button-primary" type="button" disabled>Confirmer (3 s)</button>
     </div>
   </dialog>
 

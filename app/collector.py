@@ -223,8 +223,13 @@ class Collector:
         command_id = int(command["id"])
         payload = command.get("payload")
         enabled = payload.get("enabled") if isinstance(payload, dict) else None
+        source = payload.get("source") if isinstance(payload, dict) else None
         if type(enabled) is not bool:
             self.database.update_command(command_id, "rejected", "invalid_power_state")
+            return False
+        if enabled and source not in {"api", "automation"}:
+            self.database.set_thermostat_enabled(False)
+            self.database.update_command(command_id, "rejected", "invalid_command_source")
             return False
         if enabled and not self.database.thermostat_state()["enabled"]:
             self.database.update_command(command_id, "rejected", "superseded_by_off")
@@ -286,6 +291,24 @@ class Collector:
             self._thermostat_failure("setpoint_out_of_bounds")
             return False
         threshold = setpoint - self.config.thermostat_delta
+        if source == "api":
+            armed = self.database.apply_thermostat_arm(
+                command_id,
+                {
+                    "armed": True,
+                    "started": False,
+                    "reason": "automation_armed",
+                    "threshold": threshold,
+                },
+            )
+            if not armed:
+                return False
+            self._clear_thermostat_alarms()
+            logging.info(
+                "thermostat command %d armed automation without a power write",
+                command_id,
+            )
+            return True
         should_start = ambient < threshold and current.status_code == 0
         if not should_start:
             reason = (
@@ -325,19 +348,6 @@ class Collector:
     ) -> bool:
         self.database.set_thermostat_enabled(False)
         self.database.set_thermostat_start_blocked(False)
-        should_write = (
-            current is None
-            or current.status_code != 0
-            or current.alarm_code != 0
-        )
-        if not should_write:
-            self.database.update_command(
-                command_id,
-                "applied",
-                {"stopped": False, "reason": "already_off"},
-            )
-            self._clear_thermostat_alarms()
-            return True
         if not self.database.claim_thermostat_command(command_id, False):
             return False
         try:

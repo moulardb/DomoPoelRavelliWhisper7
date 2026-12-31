@@ -121,7 +121,7 @@ La page `/` affiche un état global (`OK` si la mesure et les alarmes sont acces
 
 L’onglet **Historique** trace la température ambiante et la consigne avec un filtre calendaire : **journée par défaut**, semaine ISO, mois ou année, dans le fuseau `TZ`. L’onglet **Nombre de sacs** présente une estimation mensuelle et le total d’une saison de chauffe, du 1er septembre au 31 août. L’onglet **Config** consulte les paramètres documentés du poêle sans les modifier. L’onglet **Planifications** permet de créer, consulter et supprimer des plages de consigne.
 
-Sous la navigation, les boutons **ON/OFF** commandent le thermostat logique décrit ci-dessous. ON nécessite une confirmation de sécurité et un delta configuré ; OFF reste disponible pour arrêt même en alarme, tant que `ALLOW_WRITES=true`.
+Sous la navigation, un **seul interrupteur ON/OFF** commande la régulation décrite ci-dessous. ON arme uniquement l’automatisme et nécessite un delta configuré ; il n’envoie aucun ordre d’allumage. OFF désarme et demande l’arrêt dans tous les cas, même en alarme, tant que `ALLOW_WRITES=true`.
 
 Lorsque `ALLOW_WRITES=true`, les boutons `+` et `−` préparent une nouvelle consigne. Une confirmation devient disponible après 3 secondes, puis l’interface suit la commande dans `/api/v1/commands` : une réponse `202` est seulement une demande en attente, un envoi n’est annoncé qu’au statut `sending` et une application qu’au statut `applied`. Les commandes restent désactivées en cas d’alarme ou de mesure invalide, en plus des sécurités du collecteur.
 
@@ -168,18 +168,18 @@ La rétention quotidienne conserve un point toutes les 5 minutes pour les jours 
 
 ## Thermostat ON/OFF et configuration du poêle
 
-**`key=022&status=1` est une commande de démarrage physique**, pas seulement un drapeau logiciel. ON ne l’envoie jamais directement au clic : il arme un automatisme persistant dans SQLite. Le collecteur ne demande un démarrage que si toutes les conditions suivantes sont réunies lors d’une nouvelle lecture :
+**`key=022&status=1` est une commande de démarrage physique**, pas seulement un drapeau logiciel. La commande ON de l’API ne l’envoie **jamais**, même si le seuil est déjà franchi : elle arme seulement un automatisme persistant dans SQLite. Seul un cycle automatique ultérieur peut demander le démarrage, si toutes les conditions suivantes sont réunies lors d’une nouvelle lecture :
 
 - `ALLOW_WRITES=true` et `THERMOSTAT_DELTA` configuré entre **0,5 et 10 °C** ;
 - température ambiante strictement inférieure à **consigne − delta** ;
 - état du poêle exactement `off` (`0`), registre d’alarme lisible et aucune alarme active ;
 - température et consigne disponibles, avec une consigne dans la plage de sécurité **5–28 °C**.
 
-Au-dessus du seuil, ON arme sans démarrer. L’état armé est enregistré dans SQLite dès l’acceptation de la commande ON. Après un démarrage confirmé, un **verrou persistant anti-double-démarrage** empêche toute nouvelle commande tant que le module reste dans l’état `off` : une confirmation HTTP ne prouve pas que le poêle a déjà changé d’état. Ce verrou est levé lorsque l’état lu n’est plus `off`, puis OFF ou une nouvelle activation ON après OFF le réinitialise. Le delta est une **valeur logicielle Docker**, pas une lecture du registre poêle : sans documentation fiable, sa valeur par défaut reste vide et ON est désactivé.
+L’état armé est enregistré dans SQLite dès l’acceptation de la commande ON. Le passage qui traite cet ON se termine sans écriture au poêle ; au passage suivant, la régulation évalue le seuil et gère elle-même l’allumage si nécessaire. Après un démarrage automatique confirmé, un **verrou persistant anti-double-démarrage** empêche toute nouvelle commande tant que le module reste dans l’état `off` : une confirmation HTTP ne prouve pas que le poêle a déjà changé d’état. Ce verrou est levé lorsque l’état lu n’est plus `off`, puis OFF ou une nouvelle activation ON après OFF le réinitialise. Le delta est une **valeur logicielle Docker**, pas une lecture du registre poêle : sans documentation fiable, sa valeur par défaut reste vide et ON est désactivé.
 
-OFF désactive d’abord l’automatisme dans la même transaction SQLite que la création de la commande, puis envoie `key=022&status=0` si le poêle n’est pas déjà arrêté. OFF annule un ON encore en attente et reste accepté même si l’écriture ON est en cours ; la fin de cette écriture ne peut pas réactiver l’automatisme. L’arrêt physique est traité par le collecteur au passage suivant. OFF reste volontaire même sous le seuil ou pendant une alarme. Une alarme, une lecture invalide, une coupure de collecte ou une écriture non confirmée **désarme l’automatisme** ; aucune répétition automatique n’est faite après un résultat incertain. Une commande interrompue pendant `sending` désarme également l’automatisme au redémarrage.
+OFF désactive d’abord l’automatisme dans la même transaction SQLite que la création de la commande, puis envoie **`key=022&status=0` dans tous les cas** : poêle déjà arrêté ou en fonctionnement, sous le seuil ou pendant une alarme, y compris si la relecture précédant l’écriture échoue. OFF annule un ON encore en attente et reste accepté même si un démarrage automatique est en cours ; la fin de cette écriture ne peut pas réactiver l’automatisme. L’arrêt physique est traité par le collecteur au passage suivant. Une alarme, une lecture invalide, une coupure de collecte ou une écriture non confirmée **désarme l’automatisme** ; aucune répétition automatique n’est faite après un résultat incertain. Une commande interrompue pendant `sending` désarme également l’automatisme au redémarrage.
 
-L’interface exige un délai de 3 secondes et, pour ON, une case confirmant que la pièce, le conduit, le réservoir et l’installation sont sûrs. Ces contrôles graphiques s’ajoutent aux validations de l’API et du collecteur ; ils ne les remplacent pas.
+L’interface utilise un interrupteur unique, sans dialogue de confirmation. ON affiche explicitement « arme seulement » ; les validations de l’API et du collecteur restent applicables et l’interrupteur OFF demeure disponible pendant une alarme.
 
 L’onglet **Config** et `GET /api/v1/stove-config` sont en **lecture seule**. Le collecteur enregistre des instantanés assainis des catégories **2** et **6** dans SQLite ; l’API ne contacte pas le poêle. Sont notamment affichés l’état, l’alarme, la température, la consigne, la puissance, l’extracteur brut, l’horloge si présente, la configuration `175` et les ventilateurs documentés. Le rôle de `187`/`188` dépend de `175` et est affiché avec cette réserve. Les registres inconnus restent des valeurs brutes pour la rétro-ingénierie.
 
@@ -228,7 +228,7 @@ Sécurités implémentées :
 
 - écritures et planificateur désactivés par défaut ;
 - registre de consigne limité à `50` ; commande marche/arrêt limitée à `key=022` avec une valeur booléenne ;
-- ON désactivé sans delta configuré, sans seuil valide ou pendant une alarme ; OFF reste possible pour arrêter ;
+- ON arme sans ordre d’allumage direct ; ON est refusé sans delta configuré, sans seuil valide ou pendant une alarme ; OFF envoie l’arrêt dans tous les cas ;
 - plage logicielle imposée de 5 à 28 °C, vérifiée dans l’API et dans le collecteur ;
 - relecture de l’état immédiatement avant chaque écriture ;
 - refus de ON si le registre d’alarme est absent, si une alarme est présente ou si l’état est inconnu ;

@@ -39,21 +39,21 @@ class WebTests(unittest.TestCase):
         self.assertCountEqual(controls, ["dashboard", "history", "pellets", "config", "schedules"])
         self.assertTrue(set(controls).issubset(self.parser.ids))
 
-    def test_thermostat_controls_are_disabled_and_on_requires_safety(self) -> None:
-        for element_id in ("thermostat-on", "thermostat-off", "thermostat-confirm"):
-            with self.subTest(element_id=element_id):
-                match = re.search(rf'<button id="{element_id}"[^>]*>', self.html)
-                self.assertIsNotNone(match)
-                self.assertIn("disabled", match.group(0))
-        self.assertIn('id="thermostat-safety" type="checkbox"', self.html)
-        self.assertIn("strictement inférieure à la consigne moins le delta", self.javascript)
-        self.assertIn("THERMOSTAT_DELTA", self.javascript)
-        self.assertIn("pollThermostatCommand", self.javascript)
-        self.assertIn(
-            'byId("thermostat-off").disabled = !writesEnabled || thermostatSending || offPending;',
-            self.javascript,
-        )
-        self.assertIn("thermostatPollId !== commandId", self.javascript)
+    def test_thermostat_single_switch_only_arms_automation(self) -> None:
+        match = re.search(r'<button id="thermostat-toggle"[^>]*>', self.html)
+        self.assertIsNotNone(match)
+        self.assertIn('role="switch"', match.group(0))
+        self.assertIn('aria-checked="false"', match.group(0))
+        self.assertIn("disabled", match.group(0))
+        self.assertIn('id="thermostat-toggle-value"', self.html)
+        self.assertNotIn("thermostat-dialog", self.html)
+        self.assertNotIn("thermostat-safety", self.html)
+        self.assertNotIn('id="thermostat-on"', self.html)
+        self.assertNotIn('id="thermostat-off"', self.html)
+        self.assertIn("ON arme seulement", self.javascript)
+        self.assertIn("toggleThermostat", self.javascript)
+        self.assertIn('command.payload.source === "automation"', self.javascript)
+        self.assertNotIn("startThermostatCountdown", self.javascript)
 
     def test_config_panel_is_read_only(self) -> None:
         match = re.search(r'<section id="config".*?</section>', self.html, re.DOTALL)

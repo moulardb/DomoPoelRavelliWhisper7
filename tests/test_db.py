@@ -161,6 +161,20 @@ class DatabaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not enabled"):
             self.database.create_thermostat_command(True, "automation")
 
+    def test_apply_thermostat_arm_cannot_override_off(self) -> None:
+        on_id = self.database.create_thermostat_command(True)
+        self.database.create_thermostat_command(False)
+
+        applied = self.database.apply_thermostat_arm(on_id, {"armed": True})
+
+        self.assertFalse(applied)
+        commands = {
+            command["id"]: command for command in self.database.list_commands()
+        }
+        self.assertEqual(commands[on_id]["status"], "rejected")
+        self.assertEqual(commands[on_id]["response"], "superseded_by_off")
+        self.assertFalse(self.database.thermostat_state()["enabled"])
+
     def test_interrupted_thermostat_write_disarms_automation(self) -> None:
         self.database.set_thermostat_enabled(True)
         self.database.set_thermostat_start_blocked(True)

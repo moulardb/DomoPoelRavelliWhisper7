@@ -716,11 +716,53 @@ select:focus-visible {
 
 .thermostat-actions {
   display: flex;
-  gap: 0.5rem;
+  align-items: center;
+  gap: 0.75rem;
 }
 
-.thermostat-actions .button {
-  min-width: 5rem;
+.thermostat-toggle-value {
+  min-width: 2.5rem;
+  font-weight: 800;
+  text-align: right;
+}
+
+.thermostat-toggle {
+  position: relative;
+  flex: 0 0 auto;
+  width: 4rem;
+  height: 2.25rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: #aab4bb;
+  padding: 0;
+  transition: background 160ms ease, border-color 160ms ease;
+}
+
+.thermostat-toggle-thumb {
+  position: absolute;
+  top: 50%;
+  left: 0.25rem;
+  width: 1.65rem;
+  height: 1.65rem;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 4px rgb(23 36 45 / 25%);
+  transform: translateY(-50%);
+  transition: left 160ms ease;
+}
+
+.thermostat-toggle.is-on {
+  border-color: var(--ok);
+  background: var(--ok);
+}
+
+.thermostat-toggle.is-on .thermostat-toggle-thumb {
+  left: calc(100% - 1.9rem);
+}
+
+.thermostat-toggle:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
 }
 
 .thermostat-feedback {
@@ -732,22 +774,6 @@ select:focus-visible {
 
 .thermostat-feedback:empty {
   display: none;
-}
-
-.thermostat-safety {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.65rem;
-  margin: 1rem 0;
-  border-radius: 0.65rem;
-  background: var(--pending-background);
-  color: var(--pending);
-  padding: 0.75rem;
-}
-
-.thermostat-safety input {
-  flex: 0 0 auto;
-  margin-top: 0.3rem;
 }
 
 .config-sections,
@@ -877,10 +903,7 @@ select:focus-visible {
 
   .thermostat-actions {
     width: 100%;
-  }
-
-  .thermostat-actions .button {
-    flex: 1;
+    justify-content: flex-end;
   }
 
   .config-list {

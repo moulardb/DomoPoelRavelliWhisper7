@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from app.collector import Collector
 from app.db import Database
+from app.ravelli import ModuleError
 
 from tests.helpers import FakeClient, FakeNotifier, make_config
 
@@ -185,30 +186,41 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(self.client.writes, [])
         self.assertEqual(self.database.list_commands(), [])
 
-    def test_thermostat_on_waits_for_strict_threshold_then_starts_once(self) -> None:
+    def test_thermostat_on_only_arms_even_below_threshold(self) -> None:
         collector = self.collector(allow_writes=True, thermostat_delta=2)
-        self.set_main(status=0, ambient=19, setpoint=21)
+        self.set_main(status=0, ambient=18, setpoint=21)
         command_id = self.database.create_thermostat_command(True)
+
         collector.poll_once()
+
         self.assertEqual(self.client.power_writes, [])
         self.assertTrue(self.database.thermostat_state()["enabled"])
-        self.assertEqual(
-            self.database.latest_thermostat_command()["id"], command_id
-        )
-        self.assertIn(
-            "above_threshold",
-            self.database.latest_thermostat_command()["response"],
-        )
+        command = self.database.latest_thermostat_command()
+        self.assertEqual(command["id"], command_id)
+        self.assertEqual(command["payload"]["source"], "api")
+        self.assertEqual(command["status"], "applied")
+        self.assertIn('"armed":true', command["response"])
+        self.assertIn('"started":false', command["response"])
 
-        self.set_main(status=0, ambient=18, setpoint=21)
         collector.poll_once()
         self.assertEqual(self.client.power_writes, [True])
-        self.assertTrue(self.database.thermostat_state()["enabled"])
-        self.assertIn(
-            '"started":true',
-            self.database.latest_thermostat_command()["response"],
-        )
-        self.set_main(status=5, ambient=18, setpoint=21)
+        command = self.database.latest_thermostat_command()
+        self.assertEqual(command["payload"]["source"], "automation")
+        self.assertIn('"started":true', command["response"])
+
+        collector.poll_once()
+        self.assertEqual(self.client.power_writes, [True])
+
+    def test_thermostat_automation_requires_strict_threshold(self) -> None:
+        collector = self.collector(allow_writes=True, thermostat_delta=2)
+        self.set_main(status=0, ambient=19, setpoint=21)
+        self.database.set_thermostat_enabled(True)
+
+        collector.poll_once()
+        self.assertEqual(self.client.power_writes, [])
+        self.assertIsNone(self.database.latest_thermostat_command())
+
+        self.set_main(status=0, ambient=18, setpoint=21)
         collector.poll_once()
         self.assertEqual(self.client.power_writes, [True])
 
@@ -264,18 +276,62 @@ class CollectorTests(unittest.TestCase):
             "applied",
         )
 
+    def test_thermostat_off_sends_stop_even_when_stove_is_already_off(self) -> None:
+        collector = self.collector(allow_writes=True, thermostat_delta=2)
+        self.set_main(status=0, ambient=18, alarm=0)
+        self.database.set_thermostat_enabled(True)
+        self.database.create_thermostat_command(False)
+
+        collector.poll_once()
+        collector.poll_once()
+
+        self.assertEqual(self.client.power_writes, [False])
+        command = self.database.latest_thermostat_command()
+        self.assertEqual(command["status"], "applied")
+        self.assertIn('"stopped":true', command["response"])
+        self.assertNotIn("already_off", command["response"])
+
+    def test_thermostat_off_sends_stop_when_pre_write_read_fails(self) -> None:
+        collector = self.collector(allow_writes=True, thermostat_delta=2)
+        self.database.create_thermostat_command(False)
+        original_get_registers = self.client.get_registers
+        reads = 0
+
+        def fail_thermostat_read(category: int = 2) -> dict:
+            nonlocal reads
+            if category == 2:
+                reads += 1
+                if reads >= 2:
+                    raise ModuleError("fresh read failed")
+            return original_get_registers(category)
+
+        self.client.get_registers = fail_thermostat_read
+        collector.poll_once()
+
+        self.assertEqual(self.client.power_writes, [False])
+        command = self.database.latest_thermostat_command()
+        self.assertEqual(command["status"], "applied")
+        self.assertIn('"read_before":false', command["response"])
+
     def test_thermostat_failed_start_disarms_and_is_not_retried(self) -> None:
         collector = self.collector(allow_writes=True, thermostat_delta=2)
         self.set_main(status=0, ambient=18)
         self.client.fail_write = True
         self.database.create_thermostat_command(True)
         collector.poll_once()
-        self.assertEqual(self.client.power_writes, [True])
-        self.assertFalse(self.database.thermostat_state()["enabled"])
+        self.assertEqual(self.client.power_writes, [])
+        self.assertTrue(self.database.thermostat_state()["enabled"])
         self.assertEqual(
             self.database.latest_thermostat_command()["status"],
-            "unknown",
+            "applied",
         )
+
+        collector.poll_once()
+        self.assertEqual(self.client.power_writes, [True])
+        self.assertFalse(self.database.thermostat_state()["enabled"])
+        command = self.database.latest_thermostat_command()
+        self.assertEqual(command["payload"]["source"], "automation")
+        self.assertEqual(command["status"], "unknown")
         self.client.fail_write = False
         collector.poll_once()
         self.assertEqual(self.client.power_writes, [True])
@@ -313,6 +369,9 @@ class CollectorTests(unittest.TestCase):
         collector = self.collector(allow_writes=True, thermostat_delta=2)
         self.set_main(status=0, ambient=18)
         on_id = self.database.create_thermostat_command(True)
+        collector.poll_once()
+        self.assertEqual(self.client.power_writes, [])
+        self.assertEqual(self.database.latest_thermostat_command()["id"], on_id)
         original_set_power = self.client.set_power
 
         def start_then_request_off(on: bool) -> None:

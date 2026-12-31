@@ -525,6 +525,37 @@ class Database:
                 (status, response, utc_now(), command_id),
             )
 
+    def apply_thermostat_arm(self, command_id: int, response: dict[str, Any]) -> bool:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT kind, payload, status FROM commands WHERE id = ?",
+                (command_id,),
+            ).fetchone()
+            if (
+                row is None
+                or row["kind"] != "thermostat"
+                or row["status"] != "pending"
+            ):
+                return False
+            payload = json.loads(row["payload"])
+            if payload.get("enabled") is not True or payload.get("source") != "api":
+                return False
+            cursor = connection.execute(
+                """
+                UPDATE commands SET status = 'applied', response = ?, updated_at = ?
+                WHERE id = ? AND status = 'pending'
+                  AND EXISTS (
+                      SELECT 1 FROM thermostat_state WHERE id = 1 AND enabled = 1
+                  )
+                """,
+                (
+                    json.dumps(response, separators=(",", ":")),
+                    utc_now(),
+                    command_id,
+                ),
+            )
+            return cursor.rowcount == 1
+
     def claim_thermostat_command(self, command_id: int, enabled: bool) -> bool:
         with self._connect() as connection:
             row = connection.execute(

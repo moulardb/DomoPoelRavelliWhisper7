@@ -83,7 +83,7 @@ key=022&status=0   # arrêt
 key=022&status=1   # démarrage physique
 ```
 
-La réponse doit contenir `result: true`. Dans DomoPoel, ON arme seulement une surveillance logicielle : le démarrage n’est demandé que depuis l’état `0`, sans alarme, avec une consigne dans la plage 5–28 °C et si la température est strictement inférieure à `consigne − THERMOSTAT_DELTA`. Un verrou persistant évite de répéter le démarrage tant que l’état reste `0`. OFF désactive l’automatisme puis demande l’arrêt, y compris sous le seuil ou pendant une alarme, et supplante tout ON en attente. Le delta Docker n’est pas un registre lu sur le poêle.
+La réponse doit contenir `result: true`. Dans DomoPoel, la commande ON `api` arme seulement la régulation et n’envoie aucun ordre de puissance, même sous le seuil. Seul un cycle `automation` ultérieur peut demander le démarrage, depuis l’état `0`, sans alarme, avec une consigne dans la plage 5–28 °C et si la température est strictement inférieure à `consigne − THERMOSTAT_DELTA`. Un verrou persistant évite de répéter le démarrage tant que l’état reste `0`. OFF désactive l’automatisme puis envoie l’arrêt dans tous les cas, y compris si le poêle est déjà arrêté, sous le seuil ou pendant une alarme, et supplante tout ON en attente. Le delta Docker n’est pas un registre lu sur le poêle.
 
 ## Lecture de la configuration
 
