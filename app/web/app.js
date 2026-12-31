@@ -39,16 +39,17 @@ const errorNames = {
   "temperature is outside allowed bounds": "La température est hors des limites autorisées.",
   "season must be an integer": "La saison doit être une année valide.",
   "season must be an integer between 2000 and 2100": "La saison doit être comprise entre 2000 et 2100.",
-  thermostat_delta_required: "ON nécessite une valeur delta valide dans le registre 9 du poêle.",
-  "thermostat command already pending": "Une commande ON/OFF est déjà en attente.",
-  "thermostat already enabled": "Le thermostat est déjà activé.",
-  "enabled must be a boolean": "L’état ON/OFF demandé est invalide.",
+  thermostat_delta_required: "L’armement nécessite une valeur delta valide dans le registre 9 du poêle.",
+  "thermostat command already pending": "Une commande du poêle est déjà en attente.",
+  "thermostat already enabled": "L’automatisme est déjà armé.",
+  "enabled must be a boolean": "La commande demandée est invalide.",
 };
 const finalCommandStatuses = new Set(["applied", "failed", "rejected", "blocked", "unknown"]);
 
 let currentConfig = null;
 let latestState = null;
 let activeAlarms = [];
+let alarmsRefreshSucceeded = false;
 let activeTab = "dashboard";
 let refreshInProgress = false;
 let historyInProgress = false;
@@ -61,6 +62,7 @@ let setpointTarget = null;
 let setpointDirty = false;
 let setpointSending = false;
 let thermostatState = null;
+let thermostatTarget = false;
 let thermostatSending = false;
 let thermostatPollId = null;
 let configInProgress = false;
@@ -324,40 +326,68 @@ function thermostatSetpointOutOfBounds(state) {
   return state.setpoint < minimum || state.setpoint > maximum;
 }
 
+function thermostatActionTarget(state) {
+  if (
+    !state
+    || !currentConfig
+    || !latestState
+    || !alarmsRefreshSucceeded
+    || state.enabled
+    || state.stove_status !== "off"
+  ) {
+    return false;
+  }
+  return Boolean(
+    state.allow_writes
+    && state.delta !== null
+    && state.delta !== undefined
+    && state.threshold !== null
+    && state.threshold !== undefined
+    && !thermostatSetpointOutOfBounds(state)
+    && activeAlarms.length === 0
+  );
+}
+
 function updateThermostatControls() {
   const state = thermostatState;
-  const writesEnabled = Boolean(state && state.allow_writes);
-  const enabled = Boolean(state && state.enabled);
-  const target = !enabled;
-  const deltaMissing = !state || state.delta === null || state.delta === undefined;
-  const thresholdMissing = !state || state.threshold === null || state.threshold === undefined;
-  const alarmActive = activeAlarms.length > 0;
-  const latestCommand = state && state.latest_command;
+  const stoveStatus = byId("thermostat-stove-status");
+  const automationState = byId("thermostat-automation-state");
+  const action = byId("thermostat-action");
+  if (!state) {
+    thermostatTarget = false;
+    stoveStatus.textContent = "État du poêle : indisponible";
+    automationState.textContent = "Automatisme : indisponible";
+    action.textContent = "Commande indisponible";
+    action.className = "button button-secondary thermostat-action";
+    action.disabled = true;
+    action.setAttribute("aria-label", "Commande indisponible");
+    return;
+  }
+  const statusName = stateNames[state.stove_status] || "Inconnu";
+  const statusCode = Number.isInteger(state.stove_status_code)
+    ? ` (${state.stove_status_code})`
+    : "";
+  stoveStatus.textContent = state.stove_status
+    ? `État du poêle : ${statusName}${statusCode}`
+    : "État du poêle : indisponible";
+  automationState.textContent = `Automatisme : ${state.enabled ? "armé" : "non armé"}`;
+  const writesEnabled = Boolean(state.allow_writes);
+  const target = thermostatActionTarget(state);
+  thermostatTarget = target;
+  const latestCommand = state.latest_command;
   const commandPending = Boolean(
     latestCommand && ["pending", "sending"].includes(latestCommand.status)
   );
   const offPending = Boolean(
     commandPending && latestCommand.payload && latestCommand.payload.enabled === false
   );
-  const onPendingWithoutArm = Boolean(
-    commandPending && !enabled && latestCommand.payload && latestCommand.payload.enabled === true
+  const onPending = Boolean(
+    commandPending && latestCommand.payload && latestCommand.payload.enabled === true
   );
-  const targetUnsafe = target && (
-    deltaMissing
-    || thresholdMissing
-    || thermostatSetpointOutOfBounds(state)
-    || alarmActive
-  );
-  const toggle = byId("thermostat-toggle");
-  toggle.disabled = !writesEnabled || thermostatSending || offPending || onPendingWithoutArm || targetUnsafe;
-  toggle.className = `thermostat-toggle${enabled ? " is-on" : ""}`;
-  toggle.setAttribute("aria-checked", String(enabled));
-  toggle.setAttribute(
-    "aria-label",
-    enabled
-      ? "Désactiver le fonctionnement automatique et arrêter le poêle"
-      : "Activer le fonctionnement automatique",
-  );
+  action.disabled = !writesEnabled || thermostatSending || offPending || (target && onPending);
+  action.className = `button ${target ? "button-primary" : "button-danger"} thermostat-action`;
+  action.textContent = target ? "Armer le démarrage auto" : "Arrêter le poêle";
+  action.setAttribute("aria-label", action.textContent);
 }
 
 function renderThermostat() {
@@ -383,25 +413,12 @@ async function refreshThermostat() {
   }
 }
 
-async function toggleThermostat() {
-  const toggle = byId("thermostat-toggle");
-  if (toggle.disabled || thermostatSending || !thermostatState) {
+async function handleThermostatAction() {
+  const action = byId("thermostat-action");
+  if (action.disabled || thermostatSending || !thermostatState) {
     return;
   }
-  const target = !thermostatState.enabled;
-  const targetUnsafe = target && (
-    thermostatState.delta === null
-    || thermostatState.delta === undefined
-    || thermostatState.threshold === null
-    || thermostatState.threshold === undefined
-    || thermostatSetpointOutOfBounds(thermostatState)
-    || activeAlarms.length > 0
-  );
-  if (!thermostatState.allow_writes || targetUnsafe) {
-    setThermostatFeedback("La commande est refusée : les conditions de sécurité ne sont pas remplies.", "error");
-    updateThermostatControls();
-    return;
-  }
+  const target = thermostatTarget;
   thermostatSending = true;
   updateThermostatControls();
   try {
@@ -411,8 +428,8 @@ async function toggleThermostat() {
     });
     thermostatPollId = result.command_id;
     setThermostatFeedback(target
-      ? `Fonctionnement On demandé (#${result.command_id}) : aucun allumage direct, l’automatisme prendra le relais.`
-      : `Fonctionnement Off et arrêt du poêle demandés (#${result.command_id}).`);
+      ? `Démarrage automatique armé (#${result.command_id}) : aucun allumage direct, l’automatisme prendra le relais.`
+      : `Arrêt du poêle demandé (#${result.command_id}).`);
     await refreshThermostat();
     pollThermostatCommand(result.command_id, target);
   } catch (error) {
@@ -434,7 +451,7 @@ async function pollThermostatCommand(commandId, target, attempt = 0) {
     thermostatState = state;
     const command = state.latest_command;
     if (!command || command.id !== commandId) {
-      throw new Error("Commande ON/OFF introuvable dans l’historique.");
+      throw new Error("Commande du poêle introuvable dans l’historique.");
     }
     if (finalCommandStatuses.has(command.status)) {
       thermostatPollId = null;
@@ -449,12 +466,12 @@ async function pollThermostatCommand(commandId, target, attempt = 0) {
         if (target && command.payload.source === "automation" && detail.started === true) {
           setThermostatFeedback("Démarrage automatique demandé. La confirmation du module ne prouve pas à elle seule la présence de flamme.", "success");
         } else if (target) {
-          setThermostatFeedback("Fonctionnement On armé, sans ordre d’allumage envoyé par On.", "success");
+          setThermostatFeedback("Démarrage automatique armé, sans ordre d’allumage envoyé par cette action.", "success");
         } else {
-          setThermostatFeedback("Fonctionnement Off : arrêt envoyé au poêle.", "success");
+          setThermostatFeedback("Arrêt envoyé au poêle.", "success");
         }
       } else {
-        setThermostatFeedback(`Commande ON/OFF #${commandId} : ${command.status}. Vérifiez le poêle physiquement ; aucune répétition automatique n’a été faite.`, "error");
+        setThermostatFeedback(`Commande du poêle #${commandId} : ${command.status}. Vérifiez le poêle physiquement ; aucune répétition automatique n’a été faite.`, "error");
       }
       await refreshDashboard();
       return;
@@ -498,6 +515,7 @@ async function refreshDashboard() {
     const state = stateResult.status === "fulfilled" ? stateResult.value : null;
     const alarms = alarmsResult.status === "fulfilled" ? alarmsResult.value.alarms : [];
     latestState = state;
+    alarmsRefreshSucceeded = alarmsResult.status === "fulfilled";
     activeAlarms = renderAlarms(state, alarms);
     renderStatusIcon(state, activeAlarms);
     const healthy = stateResult.status === "fulfilled"
@@ -526,6 +544,7 @@ async function refreshDashboard() {
     dashboardError.hidden = errors.length === 0;
     setConnectionStatus(healthy ? "ok" : "ko", healthy ? "OK" : "KO");
     updateSetpointControls();
+    updateThermostatControls();
   } finally {
     refreshButton.disabled = false;
     refreshInProgress = false;
@@ -556,6 +575,7 @@ async function loadConfig() {
     showMessage(error.message);
   }
   updateSetpointControls();
+  updateThermostatControls();
 }
 
 function scheduleDays(weekdays) {
@@ -1063,7 +1083,7 @@ byId("history-period").addEventListener("change", loadHistory);
 byId("refresh-pellets").addEventListener("click", loadPelletUsage);
 byId("pellet-season").addEventListener("change", loadPelletUsage);
 byId("refresh-config").addEventListener("click", loadStoveConfig);
-byId("thermostat-toggle").addEventListener("click", toggleThermostat);
+byId("thermostat-action").addEventListener("click", handleThermostatAction);
 byId("schedule-form").addEventListener("submit", createSchedule);
 byId("schedule-list").addEventListener("click", deleteSchedule);
 byId("setpoint-minus").addEventListener("click", () => changeSetpoint(-1));

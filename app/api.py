@@ -250,6 +250,7 @@ def create_server(config: Config, database: Database, host: str | None = None, p
                 "threshold": threshold,
                 "below_threshold": below_threshold,
                 "stove_status": latest.get("status") if latest else None,
+                "stove_status_code": latest.get("status_code") if latest else None,
                 "latest_command": database.latest_thermostat_command(),
             }
 

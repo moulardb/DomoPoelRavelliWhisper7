@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#17242d">
   <title>DomoPoel — Poêle Ravelli</title>
-  <link rel="stylesheet" href="/styles.css?v=7">
-  <script defer src="/app.js?v=7"></script>
+  <link rel="stylesheet" href="/styles.css?v=8">
+  <script defer src="/app.js?v=8"></script>
 </head>
 <body>
   <svg class="svg-sprite" aria-hidden="true">
@@ -43,7 +43,7 @@
     <button id="tab-dashboard" class="tab" type="button" role="tab" aria-selected="true" aria-controls="dashboard" data-tab="dashboard">Tableau de bord</button>
     <button id="tab-history" class="tab" type="button" role="tab" aria-selected="false" aria-controls="history" data-tab="history" tabindex="-1">Historique</button>
     <button id="tab-pellets" class="tab" type="button" role="tab" aria-selected="false" aria-controls="pellets" data-tab="pellets" tabindex="-1">Nombre de sacs</button>
-    <button id="tab-config" class="tab" type="button" role="tab" aria-selected="false" aria-controls="config" data-tab="config" tabindex="-1">Config</button>
+    <button id="tab-config" class="tab" type="button" role="tab" aria-selected="false" aria-controls="config" data-tab="config" tabindex="-1">Configuration</button>
     <button id="tab-schedules" class="tab" type="button" role="tab" aria-selected="false" aria-controls="schedules" data-tab="schedules" tabindex="-1">Planifications</button>
   </nav>
 
@@ -51,14 +51,13 @@
     <div id="message" class="message" role="alert" hidden></div>
 
     <section id="dashboard" role="tabpanel" aria-labelledby="tab-dashboard">
-      <section class="thermostat-bar" aria-label="Commande de fonctionnement On/Off">
-        <div class="thermostat-status-block">
-          <strong id="thermostat-state">Fonctionnement : On/Off</strong>
+      <section class="thermostat-bar" aria-label="État et commande du poêle">
+        <div class="thermostat-status-block" aria-live="polite">
+          <strong id="thermostat-stove-status" class="thermostat-stove-status">État du poêle : indisponible</strong>
+          <span id="thermostat-automation-state" class="muted thermostat-automation-state">Automatisme : indisponible</span>
         </div>
         <div class="thermostat-actions">
-          <button id="thermostat-toggle" class="thermostat-toggle" type="button" role="switch" aria-checked="false" aria-label="Activer le fonctionnement automatique" disabled>
-            <span class="thermostat-toggle-thumb" aria-hidden="true"></span>
-          </button>
+          <button id="thermostat-action" class="button button-secondary thermostat-action" type="button" aria-label="Commande indisponible" disabled>Commande indisponible</button>
         </div>
         <p id="thermostat-feedback" class="thermostat-feedback" aria-live="polite"></p>
       </section>

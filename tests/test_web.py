@@ -39,20 +39,27 @@ class WebTests(unittest.TestCase):
         self.assertCountEqual(controls, ["dashboard", "history", "pellets", "config", "schedules"])
         self.assertTrue(set(controls).issubset(self.parser.ids))
 
-    def test_thermostat_switch_is_only_on_dashboard_with_simple_label(self) -> None:
-        match = re.search(r'<button id="thermostat-toggle"[^>]*>', self.html)
+    def test_thermostat_status_and_dynamic_action_are_only_on_dashboard(self) -> None:
+        match = re.search(r'<button id="thermostat-action"[^>]*>', self.html)
         self.assertIsNotNone(match)
-        self.assertIn('role="switch"', match.group(0))
-        self.assertIn('aria-checked="false"', match.group(0))
         self.assertIn("disabled", match.group(0))
-        self.assertIn("Fonctionnement : On/Off", self.html)
-        self.assertNotIn('byId("thermostat-state")', self.javascript)
+        self.assertNotIn('role="switch"', match.group(0))
+        self.assertNotIn("aria-checked", match.group(0))
+        self.assertIn('id="thermostat-stove-status"', self.html)
+        self.assertIn("État du poêle : indisponible", self.html)
+        self.assertIn('id="thermostat-automation-state"', self.html)
+        self.assertIn("Automatisme : indisponible", self.html)
+        self.assertIn("thermostatActionTarget", self.javascript)
+        self.assertIn("handleThermostatAction", self.javascript)
+        self.assertIn("Armer le démarrage auto", self.javascript)
+        self.assertIn("Arrêter le poêle", self.javascript)
+        self.assertIn("stove_status_code", self.javascript)
+        self.assertNotIn("Fonctionnement : On/Off", self.html + self.javascript)
+        self.assertNotIn("thermostat-toggle", self.html + self.javascript)
         self.assertNotIn("thermostat-threshold", self.html + self.javascript)
-        self.assertNotIn("thermostat-toggle-value", self.html + self.javascript)
         self.assertNotIn("THERMOSTAT_DELTA", self.html + self.javascript)
         self.assertNotIn("thermostat-dialog", self.html)
         self.assertNotIn("thermostat-safety", self.html)
-        self.assertIn("toggleThermostat", self.javascript)
         self.assertIn('command.payload.source === "automation"', self.javascript)
         self.assertNotIn("startThermostatCountdown", self.javascript)
 
@@ -62,6 +69,11 @@ class WebTests(unittest.TestCase):
         thermostat = self.html.index('class="thermostat-bar"')
         self.assertLess(dashboard, thermostat)
         self.assertLess(thermostat, history)
+
+    def test_config_tab_is_named_configuration(self) -> None:
+        match = re.search(r'<button id="tab-config"[^>]*>(.*?)</button>', self.html, re.DOTALL)
+        self.assertIsNotNone(match)
+        self.assertEqual(match.group(1), "Configuration")
 
     def test_config_panel_is_read_only(self) -> None:
         match = re.search(r'<section id="config".*?</section>', self.html, re.DOTALL)
@@ -104,8 +116,8 @@ class WebTests(unittest.TestCase):
     def test_static_resources_are_versioned(self) -> None:
         self.assertRegex(self.html, r'<script defer src="/app\.js\?v=[^"]+"></script>')
         self.assertRegex(self.html, r'<link rel="stylesheet" href="/styles\.css\?v=[^"]+">')
-        self.assertIn('/app.js?v=7', self.html)
-        self.assertIn('/styles.css?v=7', self.html)
+        self.assertIn('/app.js?v=8', self.html)
+        self.assertIn('/styles.css?v=8', self.html)
 
     def test_temperature_input_uses_safety_bounds(self) -> None:
         match = re.search(r'<input name="temperature"[^>]*>', self.html)
