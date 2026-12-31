@@ -126,7 +126,9 @@ class ApiTests(unittest.TestCase):
             b'id="pellet-usage-body"',
             b'id="tab-config"',
             b'id="config-sections"',
-            b'id="thermostat-toggle"',
+            b'id="thermostat-action"',
+            b'id="thermostat-stove-status"',
+            b'id="thermostat-automation-state"',
             b'id="setpoint-plus"',
             b'id="setpoint-review"',
             b'id="logout"',
@@ -135,8 +137,8 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(headers.get("X-Content-Type-Options"), "nosniff")
         self.assertIn("default-src 'self'", headers.get("Content-Security-Policy", ""))
         for path, marker in (
-            ("/styles.css?v=7", b".header"),
-            ("/app.js?v=7", b"refreshDashboard"),
+            ("/styles.css?v=8", b".header"),
+            ("/app.js?v=8", b"refreshDashboard"),
         ):
             with self.subTest(path=path):
                 status, _, body = self.raw_request(path, authorization)
@@ -340,6 +342,8 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertFalse(payload["enabled"])
         self.assertIsNone(payload["delta"])
+        self.assertIsNone(payload["stove_status"])
+        self.assertIsNone(payload["stove_status_code"])
         status, payload = self.request(
             "POST", "/api/v1/thermostat", {"enabled": True}
         )
@@ -377,6 +381,8 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(payload["delta"], 2.0)
         self.assertEqual(payload["threshold"], 19)
         self.assertTrue(payload["below_threshold"])
+        self.assertEqual(payload["stove_status"], "working")
+        self.assertEqual(payload["stove_status_code"], 5)
 
         status, payload = self.request(
             "POST", "/api/v1/thermostat", {"enabled": True}

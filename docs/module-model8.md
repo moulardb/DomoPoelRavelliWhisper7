@@ -87,7 +87,7 @@ key=022&status=0   # arrêt
 key=022&status=1   # démarrage physique
 ```
 
-La réponse doit contenir `result: true`. Dans DomoPoel, la commande ON `api` arme seulement la régulation et n’envoie aucun ordre de puissance, même sous le seuil. Seul un cycle `automation` ultérieur peut demander le démarrage, depuis l’état `0`, sans alarme, avec une consigne dans la plage 5–28 °C et si la température est strictement inférieure à `consigne − delta du registre 9`. Un verrou persistant évite de répéter le démarrage tant que l’état reste `0`. OFF désactive l’automatisme puis envoie l’arrêt dans tous les cas, y compris si le poêle est déjà arrêté, si le delta est absent, sous le seuil ou pendant une alarme, et supplante tout ON en attente.
+La réponse doit contenir `result: true`. Dans DomoPoel, la commande ON `api` arme seulement la régulation et n’envoie aucun ordre de puissance, même sous le seuil. Seul un cycle `automation` ultérieur peut demander le démarrage, depuis l’état `0`, sans alarme, avec une consigne dans la plage 5–28 °C et si la température est strictement inférieure à `consigne − delta du registre 9`. Un verrou persistant évite de répéter le démarrage tant que l’état reste `0`. OFF désactive l’automatisme puis envoie l’arrêt dans tous les cas, y compris si le poêle est déjà arrêté, si le delta est absent, sous le seuil ou pendant une alarme, et supplante tout ON en attente. Dans l’interface, le registre `2` alimente uniquement l’affichage de l’état réel et de son code ; il n’initialise pas et ne modifie pas l’état armé enregistré dans SQLite.
 
 ## Lecture de la configuration
 

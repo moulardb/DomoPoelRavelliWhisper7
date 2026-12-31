@@ -720,41 +720,20 @@ select:focus-visible {
   gap: 0.75rem;
 }
 
-.thermostat-toggle {
-  position: relative;
-  flex: 0 0 auto;
-  width: 4rem;
-  height: 2.25rem;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: #aab4bb;
-  padding: 0;
-  transition: background 160ms ease, border-color 160ms ease;
+.thermostat-stove-status {
+  font-size: 1.05rem;
 }
 
-.thermostat-toggle-thumb {
-  position: absolute;
-  top: 50%;
-  left: 0.25rem;
-  width: 1.65rem;
-  height: 1.65rem;
-  border-radius: 50%;
-  background: #ffffff;
-  box-shadow: 0 1px 4px rgb(23 36 45 / 25%);
-  transform: translateY(-50%);
-  transition: left 160ms ease;
+.thermostat-automation-state {
+  font-size: 0.9rem;
 }
 
-.thermostat-toggle.is-on {
-  border-color: var(--ok);
-  background: var(--ok);
+.thermostat-action {
+  min-width: 13rem;
+  white-space: normal;
 }
 
-.thermostat-toggle.is-on .thermostat-toggle-thumb {
-  left: calc(100% - 1.9rem);
-}
-
-.thermostat-toggle:focus-visible {
+.thermostat-action:focus-visible {
   outline: 3px solid var(--accent);
   outline-offset: 3px;
 }
@@ -897,7 +876,11 @@ select:focus-visible {
 
   .thermostat-actions {
     width: 100%;
-    justify-content: flex-end;
+  }
+
+  .thermostat-action {
+    width: 100%;
+    min-width: 0;
   }
 
   .config-list {
