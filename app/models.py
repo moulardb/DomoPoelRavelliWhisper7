@@ -15,6 +15,11 @@ STATUS_BY_CODE = {
 }
 
 
+THERMOSTAT_DELTA_REGISTER = 9
+THERMOSTAT_DELTA_MIN = 0.5
+THERMOSTAT_DELTA_MAX = 10.0
+
+
 class PayloadError(ValueError):
     pass
 
@@ -23,6 +28,16 @@ class UnsupportedModelError(PayloadError):
     def __init__(self, model: int) -> None:
         super().__init__(f"unsupported stove model: {model}")
         self.model = model
+
+
+def validated_thermostat_delta(registers: dict[int, int]) -> float | None:
+    value = registers.get(THERMOSTAT_DELTA_REGISTER)
+    if (
+        type(value) is not int
+        or not THERMOSTAT_DELTA_MIN <= value <= THERMOSTAT_DELTA_MAX
+    ):
+        return None
+    return float(value)
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,6 +103,10 @@ class StoveState:
         if value is None or value == 41:
             return None
         return value
+
+    @property
+    def thermostat_delta(self) -> float | None:
+        return validated_thermostat_delta(self.registers)
 
     @property
     def power(self) -> int | None:

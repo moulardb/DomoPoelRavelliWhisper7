@@ -19,6 +19,7 @@ MAIN_LABELS = {
     3: "Alarme",
     5: "Vitesse extracteur",
     6: "Température ambiante",
+    9: "Delta de fonctionnement",
     50: "Consigne ambiante",
     51: "Puissance / mode de ventilation",
     175: "Configuration de canalisation",
@@ -97,6 +98,9 @@ def _main_row(register: int, raw: int | None, payload: dict[str, Any]) -> dict[s
         note = "Conversion en tr/min non validée pour le modèle 8."
     elif register == 6:
         display = "Non transmis" if raw is None else f"{raw} °C"
+    elif register == 9:
+        display = "Non transmis" if raw is None else f"{raw} °C"
+        note = "Delta lu sur le poêle et utilisé par l’automatisme ; plage ON acceptée : 0,5–10 °C."
     elif register == 50:
         if raw is None:
             display = "Non transmis"
@@ -204,38 +208,16 @@ def _ducting_row(
     )
 
 
-def build_stove_config(
-    database: Database,
-    thermostat_delta: float | None,
-) -> dict[str, Any]:
+def build_stove_config(database: Database) -> dict[str, Any]:
     main = database.config_payload(2)
     ducting = database.config_payload(6)
-    delta_display = (
-        "Non configuré — ON désactivé"
-        if thermostat_delta is None
-        else f"{thermostat_delta:g} °C"
-    )
-    sections = [
-        _section(
-            "DomoPoel — thermostat logique",
-            None,
-            [
-                _row(
-                    "env",
-                    "Delta ON/OFF (THERMOSTAT_DELTA)",
-                    thermostat_delta,
-                    delta_display,
-                    "Valeur logicielle, pas un registre lu sur le poêle.",
-                )
-            ],
-        )
-    ]
+    sections = []
     if main:
         payload = main["payload"]
         registers = _registers(main)
         rows = [
             _main_row(register, registers.get(register), payload)
-            for register in (2, 3, 5, 6, 50, 51, 175)
+            for register in (2, 3, 5, 6, 9, 50, 51, 175)
         ]
         rows.extend(
             _main_row(register, registers[register], payload)
@@ -302,10 +284,6 @@ def build_stove_config(
         "read_only": True,
         "sections": sections,
         "unavailable": [
-            {
-                "label": "Delta Confort Clima du poêle",
-                "reason": "Registre 74 / catégorie 11 non documenté pour le KTR-AIR BLDC modèle 8 ; non interrogé.",
-            },
             {
                 "label": "Vitesse de descente des granulés / vis sans fin",
                 "reason": "Aucun registre documenté dans les sources disponibles ; aucune valeur inventée.",

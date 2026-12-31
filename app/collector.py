@@ -133,9 +133,6 @@ class Collector:
         if not self.config.allow_writes:
             self._thermostat_failure("writes_disabled")
             return
-        if self.config.thermostat_delta is None:
-            self._thermostat_failure("thermostat_delta_required")
-            return
         try:
             current = StoveState.from_payload(self.client.get_registers(2))
         except Exception as error:
@@ -161,8 +158,12 @@ class Collector:
         if not SETPOINT_MIN <= setpoint <= SETPOINT_MAX:
             self._thermostat_failure("setpoint_out_of_bounds")
             return
+        delta = current.thermostat_delta
+        if delta is None:
+            self._thermostat_failure("thermostat_delta_required")
+            return
         self._clear_thermostat_alarms()
-        threshold = setpoint - self.config.thermostat_delta
+        threshold = setpoint - delta
         if (
             not ambient < threshold
             or current.status_code != 0
@@ -241,12 +242,6 @@ class Collector:
                 self.database.set_thermostat_enabled(False)
             self.database.update_command(command_id, "blocked", "writes_disabled")
             return False
-        if enabled and self.config.thermostat_delta is None:
-            self.database.set_thermostat_enabled(False)
-            self.database.update_command(
-                command_id, "rejected", "thermostat_delta_required"
-            )
-            return False
         try:
             current = StoveState.from_payload(self.client.get_registers(2))
         except Exception as error:
@@ -290,7 +285,14 @@ class Collector:
             )
             self._thermostat_failure("setpoint_out_of_bounds")
             return False
-        threshold = setpoint - self.config.thermostat_delta
+        delta = current.thermostat_delta
+        if delta is None:
+            self.database.update_command(
+                command_id, "rejected", "thermostat_delta_required"
+            )
+            self._thermostat_failure("thermostat_delta_required")
+            return False
+        threshold = setpoint - delta
         if source == "api":
             armed = self.database.apply_thermostat_arm(
                 command_id,

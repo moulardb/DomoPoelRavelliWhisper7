@@ -25,6 +25,7 @@ class StoveStateTests(unittest.TestCase):
         self.assertEqual(state.status, "working")
         self.assertEqual(state.ambient_temperature, 18.0)
         self.assertEqual(state.setpoint, 21)
+        self.assertEqual(state.thermostat_delta, 2.0)
         self.assertEqual(state.power, 2)
         self.assertEqual(state.alarm_code, 0)
         self.assertFalse(state.has_alarm)
@@ -55,6 +56,21 @@ class StoveStateTests(unittest.TestCase):
         payload = copy.deepcopy(self.payload)
         payload["params"] = [[key, 41 if key == 50 else value] for key, value in payload["params"]]
         self.assertIsNone(StoveState.from_payload(payload).setpoint)
+
+    def test_thermostat_delta_uses_register_nine_and_validates_range(self) -> None:
+        payload = copy.deepcopy(self.payload)
+        payload["params"] = [[key, 3 if key == 9 else value] for key, value in payload["params"]]
+        self.assertEqual(StoveState.from_payload(payload).thermostat_delta, 3.0)
+
+        for value in (0, 11):
+            with self.subTest(value=value):
+                payload = copy.deepcopy(self.payload)
+                payload["params"] = [[key, value if key == 9 else item] for key, item in payload["params"]]
+                self.assertIsNone(StoveState.from_payload(payload).thermostat_delta)
+
+        payload = copy.deepcopy(self.payload)
+        payload["params"] = [item for item in payload["params"] if item[0] != 9]
+        self.assertIsNone(StoveState.from_payload(payload).thermostat_delta)
 
     def test_unknown_status_is_explicit(self) -> None:
         payload = copy.deepcopy(self.payload)
