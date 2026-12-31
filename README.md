@@ -118,7 +118,7 @@ La réponse `202` signifie que la commande est en attente, pas que le poêle l�
 
 ## Interface web
 
-La page `/` affiche un état global (`OK` si la mesure et les alarmes sont accessibles et qu’aucune alarme n’est active, `KO` sinon), la température ambiante, la consigne, la dernière mesure et les alarmes actives. Une flamme indique le fonctionnement du poêle ; une icône d’alarme la remplace et reste prioritaire lorsqu’une alarme est active. Elle s’actualise toutes les 30 secondes.
+La page `/` affiche un état global (`OK` si la mesure et les alarmes sont accessibles et qu’aucune alarme n’est active, `KO` sinon), la température ambiante, la consigne, la dernière mesure et les alarmes actives. Une flamme indique le fonctionnement du poêle, sauf en **arrêt éco** (`eco_stop`, code `8`) ; une icône d’alarme la remplace et reste prioritaire lorsqu’une alarme est active. Elle s’actualise toutes les 30 secondes.
 
 L’onglet **Historique** trace la température ambiante et la consigne avec un filtre calendaire : **journée par défaut**, semaine ISO, mois ou année, dans le fuseau `TZ`. L’onglet **Nombre de sacs** présente une estimation mensuelle et le total d’une saison de chauffe, du 1er septembre au 31 août. L’onglet **Configuration** consulte les paramètres documentés du poêle sans les modifier. L’onglet **Planifications** permet de créer, consulter et supprimer des plages de consigne.
 
