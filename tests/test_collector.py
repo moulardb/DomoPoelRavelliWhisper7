@@ -187,7 +187,7 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(self.database.list_commands(), [])
 
     def test_thermostat_on_only_arms_even_below_threshold(self) -> None:
-        collector = self.collector(allow_writes=True, thermostat_delta=2)
+        collector = self.collector(allow_writes=True)
         self.set_main(status=0, ambient=18, setpoint=21)
         command_id = self.database.create_thermostat_command(True)
 
@@ -212,7 +212,7 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(self.client.power_writes, [True])
 
     def test_thermostat_automation_requires_strict_threshold(self) -> None:
-        collector = self.collector(allow_writes=True, thermostat_delta=2)
+        collector = self.collector(allow_writes=True)
         self.set_main(status=0, ambient=19, setpoint=21)
         self.database.set_thermostat_enabled(True)
 
@@ -227,6 +227,9 @@ class CollectorTests(unittest.TestCase):
     def test_thermostat_on_requires_delta(self) -> None:
         collector = self.collector(allow_writes=True)
         self.set_main(status=0, ambient=18)
+        self.client.payload["params"] = [
+            item for item in self.client.payload["params"] if item[0] != 9
+        ]
         self.database.create_thermostat_command(True)
         collector.poll_once()
         self.assertEqual(self.client.power_writes, [])
@@ -237,7 +240,7 @@ class CollectorTests(unittest.TestCase):
         )
 
     def test_thermostat_on_rejects_out_of_bounds_setpoint(self) -> None:
-        collector = self.collector(allow_writes=True, thermostat_delta=2)
+        collector = self.collector(allow_writes=True)
         for setpoint in (0, 29):
             with self.subTest(setpoint=setpoint):
                 self.set_main(status=0, ambient=18, setpoint=setpoint)
@@ -250,7 +253,7 @@ class CollectorTests(unittest.TestCase):
                 self.assertEqual(command["response"], "setpoint_out_of_bounds")
 
     def test_thermostat_automation_rejects_out_of_bounds_setpoint(self) -> None:
-        collector = self.collector(allow_writes=True, thermostat_delta=2)
+        collector = self.collector(allow_writes=True)
         self.set_main(status=0, ambient=18, setpoint=29)
         self.database.set_thermostat_enabled(True)
         collector.poll_once()
@@ -259,7 +262,7 @@ class CollectorTests(unittest.TestCase):
         self.assertIsNone(self.database.latest_thermostat_command())
 
     def test_thermostat_off_disarms_and_stops_during_alarm(self) -> None:
-        collector = self.collector(allow_writes=True, thermostat_delta=2)
+        collector = self.collector(allow_writes=True)
         self.set_main(status=5, ambient=18, alarm=7)
         self.database.set_thermostat_enabled(True)
         command_id = self.database.create_thermostat_command(False)
@@ -276,9 +279,12 @@ class CollectorTests(unittest.TestCase):
             "applied",
         )
 
-    def test_thermostat_off_sends_stop_even_when_stove_is_already_off(self) -> None:
-        collector = self.collector(allow_writes=True, thermostat_delta=2)
+    def test_thermostat_off_sends_stop_when_already_off_and_delta_missing(self) -> None:
+        collector = self.collector(allow_writes=True)
         self.set_main(status=0, ambient=18, alarm=0)
+        self.client.payload["params"] = [
+            item for item in self.client.payload["params"] if item[0] != 9
+        ]
         self.database.set_thermostat_enabled(True)
         self.database.create_thermostat_command(False)
 
@@ -292,7 +298,7 @@ class CollectorTests(unittest.TestCase):
         self.assertNotIn("already_off", command["response"])
 
     def test_thermostat_off_sends_stop_when_pre_write_read_fails(self) -> None:
-        collector = self.collector(allow_writes=True, thermostat_delta=2)
+        collector = self.collector(allow_writes=True)
         self.database.create_thermostat_command(False)
         original_get_registers = self.client.get_registers
         reads = 0
@@ -314,7 +320,7 @@ class CollectorTests(unittest.TestCase):
         self.assertIn('"read_before":false', command["response"])
 
     def test_thermostat_failed_start_disarms_and_is_not_retried(self) -> None:
-        collector = self.collector(allow_writes=True, thermostat_delta=2)
+        collector = self.collector(allow_writes=True)
         self.set_main(status=0, ambient=18)
         self.client.fail_write = True
         self.database.create_thermostat_command(True)
@@ -343,7 +349,7 @@ class CollectorTests(unittest.TestCase):
         )
 
     def test_thermostat_blocks_duplicate_start_until_stove_leaves_off(self) -> None:
-        collector = self.collector(allow_writes=True, thermostat_delta=2)
+        collector = self.collector(allow_writes=True)
         self.set_main(status=0, ambient=18)
         self.database.set_thermostat_enabled(True)
 
@@ -366,7 +372,7 @@ class CollectorTests(unittest.TestCase):
         self.assertTrue(self.database.thermostat_state()["start_blocked"])
 
     def test_thermostat_off_during_start_remains_disarmed_and_stops_next_poll(self) -> None:
-        collector = self.collector(allow_writes=True, thermostat_delta=2)
+        collector = self.collector(allow_writes=True)
         self.set_main(status=0, ambient=18)
         on_id = self.database.create_thermostat_command(True)
         collector.poll_once()
@@ -397,7 +403,7 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(commands[off_id]["status"], "applied")
 
     def test_thermostat_alarm_disarms_without_start(self) -> None:
-        collector = self.collector(allow_writes=True, thermostat_delta=2)
+        collector = self.collector(allow_writes=True)
         self.set_main(status=0, ambient=18, alarm=7)
         self.database.set_thermostat_enabled(True)
         collector.poll_once()
@@ -405,7 +411,7 @@ class CollectorTests(unittest.TestCase):
         self.assertFalse(self.database.thermostat_state()["enabled"])
 
     def test_collection_failure_disarms_thermostat(self) -> None:
-        collector = self.collector(allow_writes=True, thermostat_delta=2)
+        collector = self.collector(allow_writes=True)
         self.database.set_thermostat_enabled(True)
         self.client.fail_reads = True
         self.assertIsNone(collector.poll_once())

@@ -18,19 +18,13 @@ class StoveConfigTests(unittest.TestCase):
         self.temporary.cleanup()
 
     def test_empty_config_marks_unavailable_parameters(self) -> None:
-        report = build_stove_config(self.database, None)
+        report = build_stove_config(self.database)
         self.assertTrue(report["read_only"])
-        self.assertEqual(len(report["sections"]), 3)
-        self.assertEqual(
-            report["sections"][0]["rows"][0]["value"],
-            "Non configuré — ON désactivé",
-        )
+        self.assertEqual(len(report["sections"]), 2)
+        self.assertEqual(report["sections"][0]["rows"], [])
         self.assertEqual(
             {item["label"] for item in report["unavailable"]},
-            {
-                "Delta Confort Clima du poêle",
-                "Vitesse de descente des granulés / vis sans fin",
-            },
+            {"Vitesse de descente des granulés / vis sans fin"},
         )
 
     def test_documented_and_unknown_registers_are_separated(self) -> None:
@@ -44,6 +38,7 @@ class StoveConfigTests(unittest.TestCase):
                     [3, 0],
                     [5, 100],
                     [6, 18],
+                    [9, 2],
                     [7, 239],
                     [50, 21],
                     [51, 2],
@@ -70,7 +65,7 @@ class StoveConfigTests(unittest.TestCase):
                 ],
             },
         )
-        report = build_stove_config(self.database, 2)
+        report = build_stove_config(self.database)
         sections = {section["title"]: section for section in report["sections"]}
         main = {
             row["register"]: row
@@ -79,6 +74,8 @@ class StoveConfigTests(unittest.TestCase):
         self.assertEqual(main["2"]["value"], "5 · Fonctionnement")
         self.assertEqual(main["5"]["value"], "Brut 100")
         self.assertEqual(main["6"]["value"], "18 °C")
+        self.assertEqual(main["9"]["value"], "2 °C")
+        self.assertEqual(main["9"]["label"], "Delta de fonctionnement")
         self.assertEqual(main["50"]["value"], "21 °C")
         self.assertEqual(main["51"]["value"], "Niveau 2")
         unknown_main = sections["Catégorie 2 — registres non documentés"]["rows"]
@@ -103,9 +100,9 @@ class StoveConfigTests(unittest.TestCase):
             "Catégorie 6 — registres non documentés"
         ]["rows"]
         self.assertEqual([row["register"] for row in unknown_ducting], ["199"])
-        self.assertEqual(report["sections"][0]["rows"][0]["value"], "2 °C")
         serialized = json.dumps(report)
         self.assertNotIn("ssid", serialized.lower())
+        self.assertNotIn("THERMOSTAT_DELTA", serialized)
         self.assertNotIn("192.168", serialized)
 
     def test_fan_role_follows_ducting_configuration(self) -> None:
@@ -118,7 +115,7 @@ class StoveConfigTests(unittest.TestCase):
                         "params": [[175, configuration], [187, 5], [188, 2]],
                     },
                 )
-                report = build_stove_config(self.database, None)
+                report = build_stove_config(self.database)
                 section = next(
                     section
                     for section in report["sections"]

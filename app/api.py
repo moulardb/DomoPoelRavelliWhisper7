@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, urlsplit
 from .config import Config, SETPOINT_MAX, SETPOINT_MIN
 from .db import Database
 from .history import period_bounds
+from .models import StoveState
 from .pellets import build_pellet_report
 from .stove_config import build_stove_config
 
@@ -43,6 +44,12 @@ def _minutes(value: str) -> int:
 
 def _time(value: int) -> str:
     return f"{value // 60:02d}:{value % 60:02d}"
+
+
+def _measurement_delta(latest: dict[str, Any] | None) -> float | None:
+    if latest is None:
+        return None
+    return StoveState.from_payload(latest["raw_json"]).thermostat_delta
 
 
 def _schedule(item: dict[str, Any]) -> dict[str, Any]:
@@ -138,7 +145,7 @@ def create_server(config: Config, database: Database, host: str | None = None, p
                 elif parsed.path == "/api/v1/stove-config":
                     self._send(
                         200,
-                        build_stove_config(database, config.thermostat_delta),
+                        build_stove_config(database),
                     )
                 elif parsed.path == "/api/v1/config":
                     self._send(
@@ -149,7 +156,6 @@ def create_server(config: Config, database: Database, host: str | None = None, p
                             "setpoint_min": SETPOINT_MIN,
                             "setpoint_max": SETPOINT_MAX,
                             "timezone": str(config.timezone),
-                            "thermostat_delta": config.thermostat_delta,
                         },
                     )
                 else:
@@ -224,7 +230,7 @@ def create_server(config: Config, database: Database, host: str | None = None, p
             latest = database.latest_measurement()
             ambient = latest.get("ambient_temperature") if latest else None
             setpoint = latest.get("setpoint") if latest else None
-            delta = config.thermostat_delta
+            delta = _measurement_delta(latest)
             threshold = (
                 setpoint - delta
                 if setpoint is not None and delta is not None
@@ -254,7 +260,7 @@ def create_server(config: Config, database: Database, host: str | None = None, p
             if not config.allow_writes:
                 self._send(403, {"error": "writes_disabled"})
                 return
-            if enabled and config.thermostat_delta is None:
+            if enabled and _measurement_delta(database.latest_measurement()) is None:
                 self._send(409, {"error": "thermostat_delta_required"})
                 return
             try:

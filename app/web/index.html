@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#17242d">
   <title>DomoPoel — Poêle Ravelli</title>
-  <link rel="stylesheet" href="/styles.css?v=6">
-  <script defer src="/app.js?v=6"></script>
+  <link rel="stylesheet" href="/styles.css?v=7">
+  <script defer src="/app.js?v=7"></script>
 </head>
 <body>
   <svg class="svg-sprite" aria-hidden="true">
@@ -47,24 +47,22 @@
     <button id="tab-schedules" class="tab" type="button" role="tab" aria-selected="false" aria-controls="schedules" data-tab="schedules" tabindex="-1">Planifications</button>
   </nav>
 
-  <section class="container thermostat-bar" aria-label="Commande On/Off du thermostat">
-    <div class="thermostat-status-block">
-      <strong id="thermostat-state">Activation : chargement…</strong>
-      <span id="thermostat-threshold" class="muted">Lecture des paramètres…</span>
-    </div>
-    <div class="thermostat-actions">
-      <span id="thermostat-toggle-value" class="thermostat-toggle-value">OFF</span>
-      <button id="thermostat-toggle" class="thermostat-toggle" type="button" role="switch" aria-checked="false" aria-label="Activer la régulation automatique" disabled>
-        <span class="thermostat-toggle-thumb" aria-hidden="true"></span>
-      </button>
-    </div>
-    <p id="thermostat-feedback" class="thermostat-feedback" aria-live="polite"></p>
-  </section>
-
   <main class="container main-content">
     <div id="message" class="message" role="alert" hidden></div>
 
     <section id="dashboard" role="tabpanel" aria-labelledby="tab-dashboard">
+      <section class="thermostat-bar" aria-label="Commande de fonctionnement On/Off">
+        <div class="thermostat-status-block">
+          <strong id="thermostat-state">Fonctionnement : On/Off</strong>
+        </div>
+        <div class="thermostat-actions">
+          <button id="thermostat-toggle" class="thermostat-toggle" type="button" role="switch" aria-checked="false" aria-label="Activer le fonctionnement automatique" disabled>
+            <span class="thermostat-toggle-thumb" aria-hidden="true"></span>
+          </button>
+        </div>
+        <p id="thermostat-feedback" class="thermostat-feedback" aria-live="polite"></p>
+      </section>
+
       <div class="section-heading">
         <div>
           <h2>État du poêle</h2>
@@ -209,7 +207,7 @@
       </div>
       <div class="notice" role="note">
         <strong>Consultation uniquement.</strong>
-        Les registres inconnus sont affichés comme valeurs brutes, sans fonction supposée. Le delta poêle et la vitesse de descente des granulés restent marqués comme non documentés.
+        Les registres inconnus sont affichés comme valeurs brutes, sans fonction supposée. Le delta est lu dans le registre 9 ; seule la vitesse de descente des granulés reste marquée comme non documentée.
       </div>
       <p id="config-summary" class="muted" role="status">Chargement de la configuration…</p>
       <div id="config-sections" class="config-sections"></div>
@@ -277,16 +275,6 @@
       <p id="empty-schedules" class="card empty-state">Aucune planification enregistrée.</p>
     </section>
   </main>
-
-  <dialog id="setpoint-dialog" class="confirm-dialog" aria-labelledby="setpoint-dialog-title">
-    <h2 id="setpoint-dialog-title">Confirmer la nouvelle consigne</h2>
-    <p id="setpoint-dialog-text"></p>
-    <p class="muted">Le bouton de confirmation sera disponible dans 3 secondes. Aucune demande n’est envoyée avant votre validation.</p>
-    <div class="dialog-actions">
-      <button id="setpoint-cancel" class="button button-secondary" type="button">Annuler</button>
-      <button id="setpoint-confirm" class="button button-primary" type="button" disabled>Confirmer (3 s)</button>
-    </div>
-  </dialog>
 
   <footer class="container footer">
     <p>Actualisation automatique toutes les 30 secondes.</p>

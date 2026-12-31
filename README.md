@@ -65,12 +65,13 @@ python3 -m app
 | `WEB_PASSWORD` | obligatoire | Mot de passe Basic de l’interface web, utilisateur `admin` |
 | `ALLOW_WRITES` | `false` | Autorise les écritures de consigne et ON/OFF |
 | `SCHEDULER_ENABLED` | `false` | Active l’application des plages horaires |
-| `THERMOSTAT_DELTA` | vide | Delta logique ON/OFF de 0,5 à 10 °C ; ON est désactivé si vide |
 | `TZ` | `Europe/Paris` | Fuseau des programmes et des périodes |
 | `BIND_ADDRESS` | `127.0.0.1` | Adresse hôte sur laquelle publier API et ntfy |
 | `NTFY_TOKEN` | vide | Token de publication du collecteur |
 
 Les consignes sont fixées par les constantes Python `SETPOINT_MIN = 5` et `SETPOINT_MAX = 28` dans [`app/config.py`](app/config.py). Il n’existe **plus de variables Docker correspondantes**. Les anciennes variables d’environnement `SETPOINT_MIN` et `SETPOINT_MAX` sont ignorées : elles ne peuvent ni élargir ni réduire cette plage de sécurité.
+
+Le delta ON/OFF n’est **pas une variable Docker** : il est lu dans le **registre 9 du poêle**, confirmé comme delta en °C sur l’installation de référence. Une valeur absente ou hors **0,5–10 °C** désactive ON, sans empêcher OFF. L’ancienne variable `THERMOSTAT_DELTA` est ignorée.
 
 ## API
 
@@ -121,9 +122,9 @@ La page `/` affiche un état global (`OK` si la mesure et les alarmes sont acces
 
 L’onglet **Historique** trace la température ambiante et la consigne avec un filtre calendaire : **journée par défaut**, semaine ISO, mois ou année, dans le fuseau `TZ`. L’onglet **Nombre de sacs** présente une estimation mensuelle et le total d’une saison de chauffe, du 1er septembre au 31 août. L’onglet **Config** consulte les paramètres documentés du poêle sans les modifier. L’onglet **Planifications** permet de créer, consulter et supprimer des plages de consigne.
 
-Sous la navigation, un **seul interrupteur ON/OFF** commande la régulation décrite ci-dessous. ON arme uniquement l’automatisme et nécessite un delta configuré ; il n’envoie aucun ordre d’allumage. OFF désarme et demande l’arrêt dans tous les cas, même en alarme, tant que `ALLOW_WRITES=true`.
+Dans la page **Tableau de bord uniquement**, un **seul interrupteur** affiche « Fonctionnement : On/Off ». ON arme uniquement l’automatisme avec le delta lu dans le registre 9 ; il n’envoie aucun ordre d’allumage. OFF désarme et demande l’arrêt dans tous les cas, même en alarme, tant que `ALLOW_WRITES=true`. L’interrupteur est masqué avec les autres onglets.
 
-Lorsque `ALLOW_WRITES=true`, les boutons `+` et `−` préparent une nouvelle consigne. Une confirmation devient disponible après 3 secondes, puis l’interface suit la commande dans `/api/v1/commands` : une réponse `202` est seulement une demande en attente, un envoi n’est annoncé qu’au statut `sending` et une application qu’au statut `applied`. Les commandes restent désactivées en cas d’alarme ou de mesure invalide, en plus des sécurités du collecteur.
+Lorsque `ALLOW_WRITES=true`, les boutons `+` et `−` préparent une nouvelle consigne. Un clic sur **« Demander cette consigne »** la transmet immédiatement à l’API, **sans modale ni délai supplémentaire**, puis l’interface suit la commande dans `/api/v1/commands` : une réponse `202` est seulement une demande en attente, un envoi n’est annoncé qu’au statut `sending` et une application qu’au statut `applied`. Les commandes restent désactivées en cas d’alarme ou de mesure invalide, en plus des sécurités du collecteur.
 
 L’utilisateur est toujours `admin` ; le mot de passe est lu depuis `WEB_PASSWORD`. Le bouton **Déconnexion** change le realm Basic pour demander une nouvelle authentification et affiche `/logged-out`. Selon le navigateur, fermer l’onglet reste nécessaire pour effacer les identifiants Basic mis en cache. L’interface utilise uniquement des fichiers locaux, sans CDN ni dépendance JavaScript, et adapte son affichage aux écrans mobiles.
 
@@ -170,20 +171,20 @@ La rétention quotidienne conserve un point toutes les 5 minutes pour les jours 
 
 **`key=022&status=1` est une commande de démarrage physique**, pas seulement un drapeau logiciel. La commande ON de l’API ne l’envoie **jamais**, même si le seuil est déjà franchi : elle arme seulement un automatisme persistant dans SQLite. Seul un cycle automatique ultérieur peut demander le démarrage, si toutes les conditions suivantes sont réunies lors d’une nouvelle lecture :
 
-- `ALLOW_WRITES=true` et `THERMOSTAT_DELTA` configuré entre **0,5 et 10 °C** ;
-- température ambiante strictement inférieure à **consigne − delta** ;
+- `ALLOW_WRITES=true` et delta du **registre 9** lisible entre **0,5 et 10 °C** ;
+- température ambiante strictement inférieure à **consigne − delta du registre 9** ;
 - état du poêle exactement `off` (`0`), registre d’alarme lisible et aucune alarme active ;
 - température et consigne disponibles, avec une consigne dans la plage de sécurité **5–28 °C**.
 
-L’état armé est enregistré dans SQLite dès l’acceptation de la commande ON. Le passage qui traite cet ON se termine sans écriture au poêle ; au passage suivant, la régulation évalue le seuil et gère elle-même l’allumage si nécessaire. Après un démarrage automatique confirmé, un **verrou persistant anti-double-démarrage** empêche toute nouvelle commande tant que le module reste dans l’état `off` : une confirmation HTTP ne prouve pas que le poêle a déjà changé d’état. Ce verrou est levé lorsque l’état lu n’est plus `off`, puis OFF ou une nouvelle activation ON après OFF le réinitialise. Le delta est une **valeur logicielle Docker**, pas une lecture du registre poêle : sans documentation fiable, sa valeur par défaut reste vide et ON est désactivé.
+L’état armé est enregistré dans SQLite dès l’acceptation de la commande ON. Le passage qui traite cet ON se termine sans écriture au poêle ; au passage suivant, la régulation évalue le seuil et gère elle-même l’allumage si nécessaire. Après un démarrage automatique confirmé, un **verrou persistant anti-double-démarrage** empêche toute nouvelle commande tant que le module reste dans l’état `off` : une confirmation HTTP ne prouve pas que le poêle a déjà changé d’état. Ce verrou est levé lorsque l’état lu n’est plus `off`, puis OFF ou une nouvelle activation ON après OFF le réinitialise. Le delta est lu dans le **registre 9**, dont le rôle a été confirmé sur l’installation de référence ; cette correspondance doit être revérifiée après un changement de module ou de firmware.
 
 OFF désactive d’abord l’automatisme dans la même transaction SQLite que la création de la commande, puis envoie **`key=022&status=0` dans tous les cas** : poêle déjà arrêté ou en fonctionnement, sous le seuil ou pendant une alarme, y compris si la relecture précédant l’écriture échoue. OFF annule un ON encore en attente et reste accepté même si un démarrage automatique est en cours ; la fin de cette écriture ne peut pas réactiver l’automatisme. L’arrêt physique est traité par le collecteur au passage suivant. Une alarme, une lecture invalide, une coupure de collecte ou une écriture non confirmée **désarme l’automatisme** ; aucune répétition automatique n’est faite après un résultat incertain. Une commande interrompue pendant `sending` désarme également l’automatisme au redémarrage.
 
-L’interface utilise un interrupteur unique, sans dialogue de confirmation. ON affiche explicitement « arme seulement » ; les validations de l’API et du collecteur restent applicables et l’interrupteur OFF demeure disponible pendant une alarme.
+L’interface utilise un interrupteur unique dans le seul onglet **Tableau de bord**, avec le libellé « Fonctionnement : On/Off » et sans dialogue de confirmation. Les validations de l’API et du collecteur restent applicables et OFF demeure disponible pendant une alarme.
 
-L’onglet **Config** et `GET /api/v1/stove-config` sont en **lecture seule**. Le collecteur enregistre des instantanés assainis des catégories **2** et **6** dans SQLite ; l’API ne contacte pas le poêle. Sont notamment affichés l’état, l’alarme, la température, la consigne, la puissance, l’extracteur brut, l’horloge si présente, la configuration `175` et les ventilateurs documentés. Le rôle de `187`/`188` dépend de `175` et est affiché avec cette réserve. Les registres inconnus restent des valeurs brutes pour la rétro-ingénierie.
+L’onglet **Config** et `GET /api/v1/stove-config` sont en **lecture seule**. Le collecteur enregistre des instantanés assainis des catégories **2** et **6** dans SQLite ; l’API ne contacte pas le poêle. Sont notamment affichés l’état, l’alarme, la température, le **delta du registre 9**, la consigne, la puissance, l’extracteur brut, l’horloge si présente, la configuration `175` et les ventilateurs documentés. Le rôle de `187`/`188` dépend de `175` et est affiché avec cette réserve. Les registres inconnus restent des valeurs brutes pour la rétro-ingénierie.
 
-Le **delta Confort Clima du poêle** (`74` / catégorie 11) et la **vitesse de descente des granulés / vis sans fin** ne sont pas documentés pour ce modèle 8 : l’interface le signale au lieu d’inventer une valeur. Les instantanés excluent SSID, noms, identifiants réseau et autres champs non nécessaires.
+La **vitesse de descente des granulés / vis sans fin** n’est pas documentée pour ce modèle 8 : l’interface le signale au lieu d’inventer une valeur. Le registre `74` / catégorie 11 n’est pas utilisé. Les instantanés excluent SSID, noms, identifiants réseau et autres champs non nécessaires.
 
 ## Plan de chauffage
 
@@ -228,7 +229,7 @@ Sécurités implémentées :
 
 - écritures et planificateur désactivés par défaut ;
 - registre de consigne limité à `50` ; commande marche/arrêt limitée à `key=022` avec une valeur booléenne ;
-- ON arme sans ordre d’allumage direct ; ON est refusé sans delta configuré, sans seuil valide ou pendant une alarme ; OFF envoie l’arrêt dans tous les cas ;
+- ON arme sans ordre d’allumage direct ; ON est refusé si le delta du registre 9 est absent ou invalide, sans seuil valide ou pendant une alarme ; OFF envoie l’arrêt dans tous les cas ;
 - plage logicielle imposée de 5 à 28 °C, vérifiée dans l’API et dans le collecteur ;
 - relecture de l’état immédiatement avant chaque écriture ;
 - refus de ON si le registre d’alarme est absent, si une alarme est présente ou si l’état est inconnu ;

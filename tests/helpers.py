@@ -33,7 +33,6 @@ def make_config(db_path: Path, **overrides) -> Config:
         "ntfy_topic": "test-alerts",
         "ntfy_token": None,
         "timezone": ZoneInfo("Europe/Paris"),
-        "thermostat_delta": None,
     }
     values.update(overrides)
     return Config(**values)

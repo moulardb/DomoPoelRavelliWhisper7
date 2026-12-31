@@ -39,21 +39,29 @@ class WebTests(unittest.TestCase):
         self.assertCountEqual(controls, ["dashboard", "history", "pellets", "config", "schedules"])
         self.assertTrue(set(controls).issubset(self.parser.ids))
 
-    def test_thermostat_single_switch_only_arms_automation(self) -> None:
+    def test_thermostat_switch_is_only_on_dashboard_with_simple_label(self) -> None:
         match = re.search(r'<button id="thermostat-toggle"[^>]*>', self.html)
         self.assertIsNotNone(match)
         self.assertIn('role="switch"', match.group(0))
         self.assertIn('aria-checked="false"', match.group(0))
         self.assertIn("disabled", match.group(0))
-        self.assertIn('id="thermostat-toggle-value"', self.html)
+        self.assertIn("Fonctionnement : On/Off", self.html)
+        self.assertNotIn('byId("thermostat-state")', self.javascript)
+        self.assertNotIn("thermostat-threshold", self.html + self.javascript)
+        self.assertNotIn("thermostat-toggle-value", self.html + self.javascript)
+        self.assertNotIn("THERMOSTAT_DELTA", self.html + self.javascript)
         self.assertNotIn("thermostat-dialog", self.html)
         self.assertNotIn("thermostat-safety", self.html)
-        self.assertNotIn('id="thermostat-on"', self.html)
-        self.assertNotIn('id="thermostat-off"', self.html)
-        self.assertIn("ON arme seulement", self.javascript)
         self.assertIn("toggleThermostat", self.javascript)
         self.assertIn('command.payload.source === "automation"', self.javascript)
         self.assertNotIn("startThermostatCountdown", self.javascript)
+
+        self.assertEqual(self.html.count('class="thermostat-bar"'), 1)
+        dashboard = self.html.index('<section id="dashboard"')
+        history = self.html.index('<section id="history"')
+        thermostat = self.html.index('class="thermostat-bar"')
+        self.assertLess(dashboard, thermostat)
+        self.assertLess(thermostat, history)
 
     def test_config_panel_is_read_only(self) -> None:
         match = re.search(r'<section id="config".*?</section>', self.html, re.DOTALL)
@@ -96,6 +104,8 @@ class WebTests(unittest.TestCase):
     def test_static_resources_are_versioned(self) -> None:
         self.assertRegex(self.html, r'<script defer src="/app\.js\?v=[^"]+"></script>')
         self.assertRegex(self.html, r'<link rel="stylesheet" href="/styles\.css\?v=[^"]+">')
+        self.assertIn('/app.js?v=7', self.html)
+        self.assertIn('/styles.css?v=7', self.html)
 
     def test_temperature_input_uses_safety_bounds(self) -> None:
         match = re.search(r'<input name="temperature"[^>]*>', self.html)
@@ -104,12 +114,18 @@ class WebTests(unittest.TestCase):
         self.assertIn('max="28"', match.group(0))
         self.assertIn("currentConfig.setpoint_max : 28", self.javascript)
 
-    def test_live_setpoint_controls_are_disabled_by_default(self) -> None:
-        for element_id in ("setpoint-minus", "setpoint-plus", "setpoint-review", "setpoint-confirm"):
+    def test_live_setpoint_controls_submit_without_modal(self) -> None:
+        for element_id in ("setpoint-minus", "setpoint-plus", "setpoint-review"):
             with self.subTest(element_id=element_id):
                 match = re.search(rf'<button id="{element_id}"[^>]*>', self.html)
                 self.assertIsNotNone(match)
                 self.assertIn("disabled", match.group(0))
+        self.assertIn("submitSetpoint", self.javascript)
+        self.assertIn('addEventListener("click", submitSetpoint)', self.javascript)
+        self.assertNotIn("setpoint-dialog", self.html + self.javascript)
+        self.assertNotIn("setpoint-confirm", self.html + self.javascript)
+        self.assertNotIn("setpoint-cancel", self.html + self.javascript)
+        self.assertNotIn("startSetpointCountdown", self.javascript)
 
 
 if __name__ == "__main__":

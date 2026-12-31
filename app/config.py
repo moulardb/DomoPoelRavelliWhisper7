@@ -39,7 +39,6 @@ class Config:
     ntfy_topic: str
     ntfy_token: str | None
     timezone: ZoneInfo
-    thermostat_delta: float | None
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -64,15 +63,6 @@ class Config:
             raise ValueError("WEB_PASSWORD is required in api or both mode")
         ntfy_base_url = os.getenv("NTFY_BASE_URL", "").strip() or None
         ntfy_token = os.getenv("NTFY_TOKEN", "").strip() or None
-        raw_delta = os.getenv("THERMOSTAT_DELTA", "").strip()
-        thermostat_delta = None
-        if raw_delta:
-            try:
-                thermostat_delta = float(raw_delta)
-            except ValueError:
-                raise ValueError("THERMOSTAT_DELTA must be a number") from None
-            if not 0.5 <= thermostat_delta <= 10:
-                raise ValueError("THERMOSTAT_DELTA must be within 0.5..10")
         return cls(
             mode=mode,
             stove_host=stove_host,
@@ -89,5 +79,4 @@ class Config:
             ntfy_topic=os.getenv("NTFY_TOPIC", "domopoel-alerts"),
             ntfy_token=ntfy_token,
             timezone=ZoneInfo(os.getenv("TZ", "Europe/Paris")),
-            thermostat_delta=thermostat_delta,
         )
