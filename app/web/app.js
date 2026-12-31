@@ -151,7 +151,7 @@ function renderStatusIcon(state, alarmMessages) {
     use.setAttribute("href", "#icon-alarm");
     return;
   }
-  const running = state && state.status && state.status !== "off" && state.status !== "unknown";
+  const running = state && state.status && !["off", "unknown", "eco_stop"].includes(state.status);
   if (running) {
     icon.removeAttribute("hidden");
     icon.setAttribute("class", "status-icon status-icon-flame");

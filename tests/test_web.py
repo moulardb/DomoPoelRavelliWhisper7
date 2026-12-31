@@ -113,11 +113,17 @@ class WebTests(unittest.TestCase):
         self.assertEqual(self.javascript.count('icon.removeAttribute("hidden")'), 2)
         self.assertIn('icon.setAttribute("hidden", "")', self.javascript)
 
+    def test_eco_stop_is_excluded_from_the_running_flame(self) -> None:
+        self.assertIn(
+            'const running = state && state.status && !["off", "unknown", "eco_stop"].includes(state.status);',
+            self.javascript,
+        )
+
     def test_static_resources_are_versioned(self) -> None:
         self.assertRegex(self.html, r'<script defer src="/app\.js\?v=[^"]+"></script>')
         self.assertRegex(self.html, r'<link rel="stylesheet" href="/styles\.css\?v=[^"]+">')
-        self.assertIn('/app.js?v=8', self.html)
-        self.assertIn('/styles.css?v=8', self.html)
+        self.assertIn('/app.js?v=9', self.html)
+        self.assertIn('/styles.css?v=9', self.html)
 
     def test_temperature_input_uses_safety_bounds(self) -> None:
         match = re.search(r'<input name="temperature"[^>]*>', self.html)
