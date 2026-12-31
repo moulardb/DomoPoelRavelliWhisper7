@@ -695,6 +695,163 @@ select:focus-visible {
   font-size: 0.9rem;
 }
 
+.thermostat-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.75rem 1rem;
+  margin-top: 1rem;
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  padding: 1rem 1.25rem;
+}
+
+.thermostat-status-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.thermostat-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.thermostat-toggle-value {
+  min-width: 2.5rem;
+  font-weight: 800;
+  text-align: right;
+}
+
+.thermostat-toggle {
+  position: relative;
+  flex: 0 0 auto;
+  width: 4rem;
+  height: 2.25rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: #aab4bb;
+  padding: 0;
+  transition: background 160ms ease, border-color 160ms ease;
+}
+
+.thermostat-toggle-thumb {
+  position: absolute;
+  top: 50%;
+  left: 0.25rem;
+  width: 1.65rem;
+  height: 1.65rem;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 4px rgb(23 36 45 / 25%);
+  transform: translateY(-50%);
+  transition: left 160ms ease;
+}
+
+.thermostat-toggle.is-on {
+  border-color: var(--ok);
+  background: var(--ok);
+}
+
+.thermostat-toggle.is-on .thermostat-toggle-thumb {
+  left: calc(100% - 1.9rem);
+}
+
+.thermostat-toggle:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.thermostat-feedback {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 650;
+}
+
+.thermostat-feedback:empty {
+  display: none;
+}
+
+.config-sections,
+.config-unavailable {
+  display: grid;
+  gap: 1rem;
+}
+
+.config-unavailable {
+  margin-top: 1rem;
+}
+
+.config-section {
+  min-width: 0;
+}
+
+.config-section h3 {
+  margin-bottom: 0.35rem;
+}
+
+.config-updated {
+  margin-top: 0;
+  font-size: 0.85rem;
+}
+
+.config-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+  margin: 1rem 0 0;
+}
+
+.config-item {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 0.65rem;
+  padding: 0.75rem;
+}
+
+.config-item dt {
+  font-weight: 700;
+}
+
+.config-register {
+  display: block;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.config-item dd {
+  margin: 0.35rem 0 0;
+  font-size: 1.05rem;
+  font-weight: 750;
+  overflow-wrap: anywhere;
+}
+
+.config-note {
+  display: block;
+  margin-top: 0.35rem;
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 400;
+}
+
+.config-unavailable-item {
+  border-left: 4px solid var(--pending);
+  border-radius: 0.65rem;
+  background: var(--pending-background);
+  color: var(--pending);
+  padding: 0.75rem 1rem;
+}
+
+.config-unavailable-item p {
+  margin: 0.25rem 0 0;
+  font-size: 0.9rem;
+}
+
 .footer {
   color: var(--muted);
   font-size: 0.85rem;
@@ -738,6 +895,19 @@ select:focus-visible {
   .pellet-season-field,
   .pellet-season-field select {
     width: 100%;
+  }
+
+  .thermostat-bar {
+    grid-template-columns: 1fr;
+  }
+
+  .thermostat-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  .config-list {
+    grid-template-columns: 1fr;
   }
 
   .main-content {

@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#17242d">
   <title>DomoPoel — Poêle Ravelli</title>
-  <link rel="stylesheet" href="/styles.css?v=5">
-  <script defer src="/app.js?v=5"></script>
+  <link rel="stylesheet" href="/styles.css?v=6">
+  <script defer src="/app.js?v=6"></script>
 </head>
 <body>
   <svg class="svg-sprite" aria-hidden="true">
@@ -43,8 +43,23 @@
     <button id="tab-dashboard" class="tab" type="button" role="tab" aria-selected="true" aria-controls="dashboard" data-tab="dashboard">Tableau de bord</button>
     <button id="tab-history" class="tab" type="button" role="tab" aria-selected="false" aria-controls="history" data-tab="history" tabindex="-1">Historique</button>
     <button id="tab-pellets" class="tab" type="button" role="tab" aria-selected="false" aria-controls="pellets" data-tab="pellets" tabindex="-1">Nombre de sacs</button>
+    <button id="tab-config" class="tab" type="button" role="tab" aria-selected="false" aria-controls="config" data-tab="config" tabindex="-1">Config</button>
     <button id="tab-schedules" class="tab" type="button" role="tab" aria-selected="false" aria-controls="schedules" data-tab="schedules" tabindex="-1">Planifications</button>
   </nav>
+
+  <section class="container thermostat-bar" aria-label="Commande On/Off du thermostat">
+    <div class="thermostat-status-block">
+      <strong id="thermostat-state">Activation : chargement…</strong>
+      <span id="thermostat-threshold" class="muted">Lecture des paramètres…</span>
+    </div>
+    <div class="thermostat-actions">
+      <span id="thermostat-toggle-value" class="thermostat-toggle-value">OFF</span>
+      <button id="thermostat-toggle" class="thermostat-toggle" type="button" role="switch" aria-checked="false" aria-label="Activer la régulation automatique" disabled>
+        <span class="thermostat-toggle-thumb" aria-hidden="true"></span>
+      </button>
+    </div>
+    <p id="thermostat-feedback" class="thermostat-feedback" aria-live="polite"></p>
+  </section>
 
   <main class="container main-content">
     <div id="message" class="message" role="alert" hidden></div>
@@ -182,6 +197,24 @@
         <p id="pellet-data-warning" class="notice pellet-data-warning" role="status" hidden></p>
         <p id="pellet-error" class="error-text" role="alert" hidden></p>
       </div>
+    </section>
+
+    <section id="config" role="tabpanel" aria-labelledby="tab-config" hidden>
+      <div class="section-heading">
+        <div>
+          <h2>Configuration du poêle</h2>
+          <p class="muted">Paramètres lus dans SQLite, sans modification du poêle.</p>
+        </div>
+        <button id="refresh-config" class="button button-secondary" type="button">Actualiser</button>
+      </div>
+      <div class="notice" role="note">
+        <strong>Consultation uniquement.</strong>
+        Les registres inconnus sont affichés comme valeurs brutes, sans fonction supposée. Le delta poêle et la vitesse de descente des granulés restent marqués comme non documentés.
+      </div>
+      <p id="config-summary" class="muted" role="status">Chargement de la configuration…</p>
+      <div id="config-sections" class="config-sections"></div>
+      <div id="config-unavailable" class="config-unavailable"></div>
+      <p id="config-error" class="error-text" role="alert" hidden></p>
     </section>
 
     <section id="schedules" role="tabpanel" aria-labelledby="tab-schedules" hidden>

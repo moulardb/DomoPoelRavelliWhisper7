@@ -17,6 +17,7 @@ from .config import Config, SETPOINT_MAX, SETPOINT_MIN
 from .db import Database
 from .history import period_bounds
 from .pellets import build_pellet_report
+from .stove_config import build_stove_config
 
 
 WEB_ROOT = Path(__file__).resolve().parent / "web"
@@ -132,6 +133,13 @@ def create_server(config: Config, database: Database, host: str | None = None, p
                 elif parsed.path == "/api/v1/schedules":
                     items = [_schedule(item) for item in database.list_schedules()]
                     self._send(200, {"schedules": items})
+                elif parsed.path == "/api/v1/thermostat":
+                    self._send(200, self._thermostat_state())
+                elif parsed.path == "/api/v1/stove-config":
+                    self._send(
+                        200,
+                        build_stove_config(database, config.thermostat_delta),
+                    )
                 elif parsed.path == "/api/v1/config":
                     self._send(
                         200,
@@ -141,6 +149,7 @@ def create_server(config: Config, database: Database, host: str | None = None, p
                             "setpoint_min": SETPOINT_MIN,
                             "setpoint_max": SETPOINT_MAX,
                             "timezone": str(config.timezone),
+                            "thermostat_delta": config.thermostat_delta,
                         },
                     )
                 else:
@@ -169,6 +178,8 @@ def create_server(config: Config, database: Database, host: str | None = None, p
                 payload = self._json_body()
                 if parsed.path == "/api/v1/setpoint":
                     self._setpoint(payload)
+                elif parsed.path == "/api/v1/thermostat":
+                    self._set_thermostat(payload)
                 elif parsed.path == "/api/v1/schedules":
                     self._create_schedule(payload)
                 else:
@@ -207,6 +218,58 @@ def create_server(config: Config, database: Database, host: str | None = None, p
                 {"temperature": temperature, "source": "api"},
             )
             self._send(202, {"command_id": command_id, "status": "pending"})
+
+        def _thermostat_state(self) -> dict[str, Any]:
+            state = database.thermostat_state()
+            latest = database.latest_measurement()
+            ambient = latest.get("ambient_temperature") if latest else None
+            setpoint = latest.get("setpoint") if latest else None
+            delta = config.thermostat_delta
+            threshold = (
+                setpoint - delta
+                if setpoint is not None and delta is not None
+                else None
+            )
+            below_threshold = (
+                ambient < threshold
+                if ambient is not None and threshold is not None
+                else None
+            )
+            return {
+                **state,
+                "allow_writes": config.allow_writes,
+                "delta": delta,
+                "ambient_temperature": ambient,
+                "setpoint": setpoint,
+                "threshold": threshold,
+                "below_threshold": below_threshold,
+                "stove_status": latest.get("status") if latest else None,
+                "latest_command": database.latest_thermostat_command(),
+            }
+
+        def _set_thermostat(self, payload: dict[str, Any]) -> None:
+            enabled = payload.get("enabled")
+            if type(enabled) is not bool:
+                raise ValueError("enabled must be a boolean")
+            if not config.allow_writes:
+                self._send(403, {"error": "writes_disabled"})
+                return
+            if enabled and config.thermostat_delta is None:
+                self._send(409, {"error": "thermostat_delta_required"})
+                return
+            try:
+                command_id = database.create_thermostat_command(enabled)
+            except ValueError as error:
+                self._send(409, {"error": str(error)})
+                return
+            self._send(
+                202,
+                {
+                    "command_id": command_id,
+                    "status": "pending",
+                    "enabled": enabled,
+                },
+            )
 
         def _create_schedule(self, payload: dict[str, Any]) -> None:
             name = payload.get("name")

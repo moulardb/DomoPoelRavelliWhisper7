@@ -109,7 +109,30 @@ class Database:
                     target INTEGER,
                     updated_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS thermostat_state (
+                    id INTEGER PRIMARY KEY CHECK(id = 1),
+                    enabled INTEGER NOT NULL,
+                    start_blocked INTEGER NOT NULL DEFAULT 0,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS stove_config (
+                    category INTEGER PRIMARY KEY,
+                    payload TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
                 """
+            )
+            thermostat_columns = {
+                row[1]
+                for row in connection.execute("PRAGMA table_info(thermostat_state)")
+            }
+            if "start_blocked" not in thermostat_columns:
+                connection.execute(
+                    "ALTER TABLE thermostat_state ADD COLUMN start_blocked INTEGER NOT NULL DEFAULT 0"
+                )
+            connection.execute(
+                "INSERT OR IGNORE INTO thermostat_state (id, enabled, updated_at) VALUES (1, 0, ?)",
+                (utc_now(),),
             )
 
     def insert_measurement(self, record: dict[str, Any]) -> int:
@@ -337,6 +360,67 @@ class Database:
             )
             return int(cursor.lastrowid)
 
+    def create_thermostat_command(self, enabled: bool, source: str = "api") -> int:
+        if type(enabled) is not bool:
+            raise ValueError("enabled must be a boolean")
+        if source not in {"api", "automation"}:
+            raise ValueError("invalid thermostat command source")
+        now = utc_now()
+        with self._connect() as connection:
+            pending = connection.execute(
+                """
+                SELECT id, payload, status FROM commands
+                WHERE kind = 'thermostat' AND status IN ('pending', 'sending')
+                ORDER BY id
+                """
+            ).fetchall()
+            pending_states = [
+                (row, json.loads(row["payload"]).get("enabled")) for row in pending
+            ]
+            if enabled:
+                if pending:
+                    raise ValueError("thermostat command already pending")
+                current = connection.execute(
+                    "SELECT enabled FROM thermostat_state WHERE id = 1"
+                ).fetchone()
+                if source == "api" and current["enabled"]:
+                    raise ValueError("thermostat already enabled")
+                if source == "automation" and not current["enabled"]:
+                    raise ValueError("thermostat not enabled")
+                if source == "api":
+                    connection.execute(
+                        "UPDATE thermostat_state SET enabled = 1, start_blocked = 0, updated_at = ? WHERE id = 1",
+                        (now,),
+                    )
+            else:
+                if any(state is False for _, state in pending_states):
+                    raise ValueError("thermostat command already pending")
+                connection.execute(
+                    "UPDATE thermostat_state SET enabled = 0, start_blocked = 0, updated_at = ? WHERE id = 1",
+                    (now,),
+                )
+                for row, state in pending_states:
+                    if state is True and row["status"] == "pending":
+                        connection.execute(
+                            "UPDATE commands SET status = 'rejected', response = 'superseded_by_off', updated_at = ? WHERE id = ?",
+                            (now, row["id"]),
+                        )
+            cursor = connection.execute(
+                """
+                INSERT INTO commands (created_at, updated_at, kind, payload, status)
+                VALUES (?, ?, 'thermostat', ?, 'pending')
+                """,
+                (
+                    now,
+                    now,
+                    json.dumps(
+                        {"enabled": enabled, "source": source},
+                        separators=(",", ":"),
+                    ),
+                ),
+            )
+            return int(cursor.lastrowid)
+
     def pending_commands(self) -> list[dict[str, Any]]:
         return self.list_commands(pending_only=True, limit=100)
 
@@ -354,6 +438,84 @@ class Database:
                 result.append(item)
             return result
 
+    def latest_thermostat_command(self) -> dict[str, Any] | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM commands WHERE kind = 'thermostat' ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+            if not row:
+                return None
+            item = dict(row)
+            item["payload"] = json.loads(item["payload"])
+            return item
+
+    def thermostat_state(self) -> dict[str, Any]:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT enabled, start_blocked, updated_at FROM thermostat_state WHERE id = 1"
+            ).fetchone()
+            if not row:
+                return {
+                    "enabled": False,
+                    "start_blocked": False,
+                    "updated_at": None,
+                }
+            return {
+                "enabled": bool(row["enabled"]),
+                "start_blocked": bool(row["start_blocked"]),
+                "updated_at": row["updated_at"],
+            }
+
+    def set_thermostat_start_blocked(self, blocked: bool) -> None:
+        if type(blocked) is not bool:
+            raise ValueError("blocked must be a boolean")
+        with self._connect() as connection:
+            connection.execute(
+                "UPDATE thermostat_state SET start_blocked = ?, updated_at = ? WHERE id = 1",
+                (int(blocked), utc_now()),
+            )
+
+    def set_thermostat_enabled(self, enabled: bool) -> None:
+        if type(enabled) is not bool:
+            raise ValueError("enabled must be a boolean")
+        with self._connect() as connection:
+            connection.execute(
+                "UPDATE thermostat_state SET enabled = ?, updated_at = ? WHERE id = 1",
+                (int(enabled), utc_now()),
+            )
+
+    def update_config_payload(self, category: int, payload: dict[str, Any]) -> None:
+        if type(category) is not int or category <= 0 or not isinstance(payload, dict):
+            raise ValueError("invalid stove config payload")
+        with self._connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO stove_config (category, payload, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(category) DO UPDATE SET
+                    payload = excluded.payload,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    category,
+                    json.dumps(payload, separators=(",", ":")),
+                    utc_now(),
+                ),
+            )
+
+    def config_payload(self, category: int) -> dict[str, Any] | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT payload, updated_at FROM stove_config WHERE category = ?",
+                (category,),
+            ).fetchone()
+            if not row:
+                return None
+            return {
+                "payload": json.loads(row["payload"]),
+                "updated_at": row["updated_at"],
+            }
+
     def update_command(self, command_id: int, status: str, response: Any) -> None:
         if not isinstance(response, str):
             response = json.dumps(response, separators=(",", ":"))
@@ -363,18 +525,92 @@ class Database:
                 (status, response, utc_now(), command_id),
             )
 
+    def apply_thermostat_arm(self, command_id: int, response: dict[str, Any]) -> bool:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT kind, payload, status FROM commands WHERE id = ?",
+                (command_id,),
+            ).fetchone()
+            if (
+                row is None
+                or row["kind"] != "thermostat"
+                or row["status"] != "pending"
+            ):
+                return False
+            payload = json.loads(row["payload"])
+            if payload.get("enabled") is not True or payload.get("source") != "api":
+                return False
+            cursor = connection.execute(
+                """
+                UPDATE commands SET status = 'applied', response = ?, updated_at = ?
+                WHERE id = ? AND status = 'pending'
+                  AND EXISTS (
+                      SELECT 1 FROM thermostat_state WHERE id = 1 AND enabled = 1
+                  )
+                """,
+                (
+                    json.dumps(response, separators=(",", ":")),
+                    utc_now(),
+                    command_id,
+                ),
+            )
+            return cursor.rowcount == 1
+
+    def claim_thermostat_command(self, command_id: int, enabled: bool) -> bool:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT kind, payload, status FROM commands WHERE id = ?",
+                (command_id,),
+            ).fetchone()
+            if (
+                row is None
+                or row["kind"] != "thermostat"
+                or row["status"] != "pending"
+                or json.loads(row["payload"]).get("enabled") is not enabled
+            ):
+                return False
+            if enabled:
+                state = connection.execute(
+                    "SELECT enabled FROM thermostat_state WHERE id = 1"
+                ).fetchone()
+                if not state["enabled"]:
+                    connection.execute(
+                        "UPDATE commands SET status = 'rejected', response = 'superseded_by_off', updated_at = ? WHERE id = ?",
+                        (utc_now(), command_id),
+                    )
+                    return False
+            cursor = connection.execute(
+                """
+                UPDATE commands SET status = 'sending', response = 'write_started', updated_at = ?
+                WHERE id = ? AND status = 'pending'
+                """,
+                (utc_now(), command_id),
+            )
+            return cursor.rowcount == 1
+
     def recover_interrupted_commands(self) -> list[int]:
         with self._connect() as connection:
             rows = connection.execute(
                 "SELECT id FROM commands WHERE status = 'sending'"
             ).fetchall()
+            now = utc_now()
+            connection.execute(
+                """
+                UPDATE thermostat_state SET enabled = 0, start_blocked = 0, updated_at = ?
+                WHERE EXISTS (
+                    SELECT 1 FROM commands
+                    WHERE kind = 'thermostat' AND status = 'sending'
+                )
+                """,
+                (now,),
+            )
             connection.execute(
                 """
                 UPDATE commands
                 SET status = 'unknown', response = 'interrupted_after_write_started', updated_at = ?
                 WHERE status = 'sending'
                 """,
-                (utc_now(),),
+                (now,),
             )
             return [int(row["id"]) for row in rows]
 

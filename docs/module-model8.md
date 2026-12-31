@@ -71,7 +71,30 @@ value=21
 result=false
 ```
 
-La réponse doit contenir `result: true`. Ce MVP limite cette écriture au registre `50`, la désactive par défaut et ne l’envoie qu’après une nouvelle lecture de l’état.
+La réponse doit contenir `result: true`. `set_register` limite cette écriture au registre `50`, la désactive par défaut et ne l’envoie qu’après une nouvelle lecture de l’état.
+
+## Commande ON/OFF du thermostat
+
+Le projet tiers utilise une autre route pour la marche/arrêt :
+
+```text
+POST /ajax/get-registers
+key=022&status=0   # arrêt
+key=022&status=1   # démarrage physique
+```
+
+La réponse doit contenir `result: true`. Dans DomoPoel, la commande ON `api` arme seulement la régulation et n’envoie aucun ordre de puissance, même sous le seuil. Seul un cycle `automation` ultérieur peut demander le démarrage, depuis l’état `0`, sans alarme, avec une consigne dans la plage 5–28 °C et si la température est strictement inférieure à `consigne − THERMOSTAT_DELTA`. Un verrou persistant évite de répéter le démarrage tant que l’état reste `0`. OFF désactive l’automatisme puis envoie l’arrêt dans tous les cas, y compris si le poêle est déjà arrêté, sous le seuil ou pendant une alarme, et supplante tout ON en attente. Le delta Docker n’est pas un registre lu sur le poêle.
+
+## Lecture de la configuration
+
+Le collecteur enregistre dans SQLite des instantanés assainis des catégories suivantes :
+
+- catégorie `2` : état `2`, alarme `3`, extracteur brut `5`, température `6`, consigne `50`, puissance `51`, configuration `175`, horloge `59` à `64` si présente, ainsi que `chrono` et `flame` ;
+- catégorie `6` : configuration de canalisation et ventilation. Le rôle de `187`/`188` dépend de `175` : `187` est le ventilateur avant pour `175=3`, `187` est le ventilateur arrière gauche pour `175=4`, et `188` est le ventilateur arrière gauche pour `175=2`. Les autres affectations restent non confirmées.
+
+Les registres `184`/`185` sont documentés comme consignes de canalisation, avec les valeurs spéciales `5=OFF` et `6=externe`. Les correspondances de `189` (direction) et `190` (répartition) proviennent de retours matériels tiers ; leur effet physique n’est pas garanti. Les autres registres sont conservés comme valeurs brutes non documentées.
+
+Le delta Confort Clima (`74`, catégorie `11`) et la vitesse de descente des granulés / vis sans fin ne sont **pas documentés pour ce modèle 8**. Ils ne sont ni interrogés ni estimés. Les instantanés excluent les champs réseau et d’identité.
 
 ## Confidentialité
 

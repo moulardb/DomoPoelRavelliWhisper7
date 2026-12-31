@@ -33,6 +33,7 @@ def make_config(db_path: Path, **overrides) -> Config:
         "ntfy_topic": "test-alerts",
         "ntfy_token": None,
         "timezone": ZoneInfo("Europe/Paris"),
+        "thermostat_delta": None,
     }
     values.update(overrides)
     return Config(**values)
@@ -43,7 +44,13 @@ class FakeClient:
         self.payload = fixture("model8_category2.json")
         self.system = fixture("model8_status.json")
         self.info = fixture("model8_info.json")
+        self.ducting_payload = {
+            "model": 8,
+            "params": [[175, 3], [184, 20], [185, 20], [187, 6], [188, 1]],
+        }
         self.writes: list[tuple[int, int]] = []
+        self.power_writes: list[bool] = []
+        self.register_reads: list[int] = []
         self.fail_reads = False
         self.fail_write = False
 
@@ -55,6 +62,9 @@ class FakeClient:
     def get_registers(self, category: int = 2) -> dict:
         if self.fail_reads:
             raise ModuleError("read failed")
+        self.register_reads.append(category)
+        if category == 6:
+            return copy.deepcopy(self.ducting_payload)
         return copy.deepcopy(self.payload)
 
     def get_status(self) -> dict:
@@ -64,6 +74,11 @@ class FakeClient:
 
     def set_register(self, register: int, value: int) -> None:
         self.writes.append((register, value))
+        if self.fail_write:
+            raise ModuleError("write failed")
+
+    def set_power(self, on: bool) -> None:
+        self.power_writes.append(on)
         if self.fail_write:
             raise ModuleError("write failed")
 

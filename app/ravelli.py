@@ -90,3 +90,13 @@ class RavelliClient:
         )
         if payload.get("result") is not True:
             raise ModuleResponseError("module did not confirm the write")
+
+    def set_power(self, on: bool) -> None:
+        if type(on) is not bool:
+            raise ValueError("power state must be a boolean")
+        payload = self._post(
+            "/ajax/get-registers",
+            {"key": "022", "status": int(on)},
+        )
+        if payload.get("result") is not True:
+            raise ModuleResponseError("module did not confirm the power command")
