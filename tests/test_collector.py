@@ -42,6 +42,12 @@ class CollectorTests(unittest.TestCase):
         self.client.payload["params"] = [[key, value] for key, value in values.items()]
         self.client.payload["alr"] = "AL7" if alarm else ""
 
+    def test_poll_interval_is_read_from_database(self) -> None:
+        collector = self.collector()
+        self.assertEqual(collector._poll_interval(), 30.0)
+        self.database.set_poll_interval(1)
+        self.assertEqual(collector._poll_interval(), 1.0)
+
     def test_poll_stores_measurement_without_writing(self) -> None:
         record = self.collector().poll_once()
         self.assertIsNotNone(record)

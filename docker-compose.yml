@@ -1,7 +1,6 @@
 x-app-environment: &app-environment
   STOVE_HOST: ${STOVE_HOST:-127.0.0.1}
   DB_PATH: /data/domopoel.db
-  POLL_INTERVAL: ${POLL_INTERVAL:-30}
   REQUEST_TIMEOUT: ${REQUEST_TIMEOUT:-5}
   API_TOKEN: ${API_TOKEN:?API_TOKEN must be set}
   WEB_PASSWORD: ${WEB_PASSWORD:?WEB_PASSWORD must be set}

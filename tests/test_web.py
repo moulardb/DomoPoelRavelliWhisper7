@@ -25,6 +25,7 @@ class WebTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.html = (WEB_ROOT / "index.html").read_text(encoding="utf-8")
         cls.javascript = (WEB_ROOT / "app.js").read_text(encoding="utf-8")
+        cls.styles = (WEB_ROOT / "styles.css").read_text(encoding="utf-8")
         cls.parser = IdParser()
         cls.parser.feed(cls.html)
 
@@ -67,23 +68,30 @@ class WebTests(unittest.TestCase):
         dashboard = self.html.index('<section id="dashboard"')
         history = self.html.index('<section id="history"')
         thermostat = self.html.index('class="thermostat-bar"')
-        self.assertLess(dashboard, thermostat)
-        self.assertLess(thermostat, history)
+        refresh = self.html.index('id="refresh"', dashboard)
+        metrics = self.html.index('<div class="metrics">', dashboard)
+        self.assertLess(dashboard, refresh)
+        self.assertLess(refresh, thermostat)
+        self.assertLess(thermostat, metrics)
+        self.assertLess(metrics, history)
+        self.assertNotIn('id="stove-state"', self.html)
+        self.assertNotIn('byId("stove-state")', self.javascript)
 
     def test_config_tab_is_named_configuration(self) -> None:
         match = re.search(r'<button id="tab-config"[^>]*>(.*?)</button>', self.html, re.DOTALL)
         self.assertIsNotNone(match)
         self.assertEqual(match.group(1), "Configuration")
 
-    def test_config_panel_is_read_only(self) -> None:
+    def test_stove_registers_stay_read_only_with_separate_refresh_settings(self) -> None:
         match = re.search(r'<section id="config".*?</section>', self.html, re.DOTALL)
         self.assertIsNotNone(match)
         panel = match.group(0)
-        self.assertIn("Consultation uniquement", panel)
-        self.assertNotIn("<form", panel)
-        self.assertNotIn("<input", panel)
+        self.assertIn("Registres du poêle en consultation uniquement", panel)
         self.assertIn('id="config-sections"', panel)
+        self.assertIn('id="refresh-settings-form"', panel)
+        self.assertIn('id="poll-interval"', panel)
         self.assertIn("loadStoveConfig", self.javascript)
+        self.assertIn("saveRefreshSettings", self.javascript)
 
     def test_pellet_tab_documents_theoretical_estimate_and_manual_sacks(self) -> None:
         self.assertIn('id="pellet-season"', self.html)
@@ -113,11 +121,35 @@ class WebTests(unittest.TestCase):
         self.assertEqual(self.javascript.count('icon.removeAttribute("hidden")'), 2)
         self.assertIn('icon.setAttribute("hidden", "")', self.javascript)
 
+    def test_history_has_a_csv_export_for_the_selected_period(self) -> None:
+        self.assertIn('id="export-history"', self.html)
+        self.assertIn("Exporter CSV", self.html)
+        self.assertIn("exportHistory", self.javascript)
+        self.assertIn('/api/v1/measurements.csv?period=${encodeURIComponent(period)}', self.javascript)
+        self.assertIn('addEventListener("click", exportHistory)', self.javascript)
+
+    def test_refresh_interval_is_configurable_and_displayed(self) -> None:
+        match = re.search(r'<input id="poll-interval"[^>]*>', self.html)
+        self.assertIsNotNone(match)
+        self.assertIn('min="1"', match.group(0))
+        self.assertIn('max="60"', match.group(0))
+        self.assertIn('value="30"', match.group(0))
+        self.assertIn('id="refresh-interval-footer"', self.html)
+        self.assertIn("Actualisation automatique : chargement…", self.html)
+        self.assertIn("poll_interval_seconds", self.javascript)
+        self.assertIn("scheduleRefresh", self.javascript)
+        self.assertNotIn("30000", self.javascript)
+
+    def test_header_actions_stay_on_one_row_on_small_screens(self) -> None:
+        self.assertIn("flex-wrap: nowrap", self.styles)
+        self.assertIn("flex-direction: row", self.styles)
+        self.assertIn("font-size: 0.68rem", self.styles)
+
     def test_static_resources_are_versioned(self) -> None:
         self.assertRegex(self.html, r'<script defer src="/app\.js\?v=[^"]+"></script>')
         self.assertRegex(self.html, r'<link rel="stylesheet" href="/styles\.css\?v=[^"]+">')
-        self.assertIn('/app.js?v=8', self.html)
-        self.assertIn('/styles.css?v=8', self.html)
+        self.assertIn('/app.js?v=10', self.html)
+        self.assertIn('/styles.css?v=10', self.html)
 
     def test_temperature_input_uses_safety_bounds(self) -> None:
         match = re.search(r'<input name="temperature"[^>]*>', self.html)

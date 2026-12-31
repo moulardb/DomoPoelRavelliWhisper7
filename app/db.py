@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from .config import DEFAULT_POLL_INTERVAL, MAX_POLL_INTERVAL, MIN_POLL_INTERVAL
 from .history import RETENTION_BUCKET_MINUTES
 
 
@@ -120,6 +121,11 @@ class Database:
                     payload TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
                 """
             )
             thermostat_columns = {
@@ -134,6 +140,45 @@ class Database:
                 "INSERT OR IGNORE INTO thermostat_state (id, enabled, updated_at) VALUES (1, 0, ?)",
                 (utc_now(),),
             )
+            connection.execute(
+                "INSERT OR IGNORE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
+                ("poll_interval_seconds", str(DEFAULT_POLL_INTERVAL), utc_now()),
+            )
+
+    def get_poll_interval(self) -> int:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT value FROM settings WHERE key = ?",
+                ("poll_interval_seconds",),
+            ).fetchone()
+        if row is None:
+            return DEFAULT_POLL_INTERVAL
+        try:
+            value = int(row["value"])
+        except (TypeError, ValueError):
+            return DEFAULT_POLL_INTERVAL
+        if not MIN_POLL_INTERVAL <= value <= MAX_POLL_INTERVAL:
+            return DEFAULT_POLL_INTERVAL
+        return value
+
+    def set_poll_interval(self, value: int) -> int:
+        if type(value) is not int:
+            raise ValueError("poll_interval_seconds must be an integer")
+        if not MIN_POLL_INTERVAL <= value <= MAX_POLL_INTERVAL:
+            raise ValueError(
+                f"poll_interval_seconds must be within {MIN_POLL_INTERVAL}..{MAX_POLL_INTERVAL}"
+            )
+        with self._connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET
+                    value = excluded.value,
+                    updated_at = excluded.updated_at
+                """,
+                ("poll_interval_seconds", str(value), utc_now()),
+            )
+        return value
 
     def insert_measurement(self, record: dict[str, Any]) -> int:
         with self._connect() as connection:

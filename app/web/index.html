@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#17242d">
   <title>DomoPoel — Poêle Ravelli</title>
-  <link rel="stylesheet" href="/styles.css?v=8">
-  <script defer src="/app.js?v=8"></script>
+  <link rel="stylesheet" href="/styles.css?v=10">
+  <script defer src="/app.js?v=10"></script>
 </head>
 <body>
   <svg class="svg-sprite" aria-hidden="true">
@@ -23,7 +23,7 @@
 
   <header class="header">
     <div class="container header-content">
-      <div>
+      <div class="header-title">
         <p class="eyebrow">DOMOPOEL</p>
         <h1>Poêle Ravelli</h1>
       </div>
@@ -51,6 +51,14 @@
     <div id="message" class="message" role="alert" hidden></div>
 
     <section id="dashboard" role="tabpanel" aria-labelledby="tab-dashboard">
+      <div class="section-heading">
+        <div>
+          <h2>État du poêle</h2>
+          <p id="last-update" class="muted">Recherche de la dernière mesure…</p>
+        </div>
+        <button id="refresh" class="button button-secondary" type="button">Actualiser</button>
+      </div>
+
       <section class="thermostat-bar" aria-label="État et commande du poêle">
         <div class="thermostat-status-block" aria-live="polite">
           <strong id="thermostat-stove-status" class="thermostat-stove-status">État du poêle : indisponible</strong>
@@ -61,14 +69,6 @@
         </div>
         <p id="thermostat-feedback" class="thermostat-feedback" aria-live="polite"></p>
       </section>
-
-      <div class="section-heading">
-        <div>
-          <h2>État du poêle</h2>
-          <p id="last-update" class="muted">Recherche de la dernière mesure…</p>
-        </div>
-        <button id="refresh" class="button button-secondary" type="button">Actualiser</button>
-      </div>
 
       <div class="metrics">
         <article class="card metric">
@@ -99,10 +99,6 @@
         <h3>Dernière mesure</h3>
         <dl class="state-details">
           <div>
-            <dt>État du poêle</dt>
-            <dd id="stove-state">Inconnu</dd>
-          </div>
-          <div>
             <dt>Horodatage</dt>
             <dd id="measured-at">Non disponible</dd>
           </div>
@@ -117,7 +113,10 @@
           <h2>Historique des températures</h2>
           <p class="muted">Température ambiante et consigne enregistrées dans SQLite.</p>
         </div>
-        <button id="refresh-history" class="button button-secondary" type="button">Actualiser</button>
+        <div class="section-actions">
+          <button id="export-history" class="button button-secondary button-small" type="button">Exporter CSV</button>
+          <button id="refresh-history" class="button button-secondary" type="button">Actualiser</button>
+        </div>
       </div>
       <div class="card history-card">
         <div class="history-toolbar">
@@ -204,8 +203,18 @@
         </div>
         <button id="refresh-config" class="button button-secondary" type="button">Actualiser</button>
       </div>
+      <form id="refresh-settings-form" class="card refresh-settings-form">
+        <h3>Actualisation automatique</h3>
+        <div class="refresh-settings-row">
+          <label for="poll-interval">Intervalle (secondes)</label>
+          <input id="poll-interval" name="poll_interval_seconds" type="number" min="1" max="60" step="1" value="30" required>
+          <button id="save-refresh-settings" class="button button-primary button-small" type="submit">Enregistrer</button>
+        </div>
+        <p class="muted form-help">De 1 à 60 secondes, 30 secondes par défaut. La valeur est sauvegardée dans SQLite et appliquée au collecteur et à cette page.</p>
+        <p id="refresh-settings-feedback" class="setpoint-feedback" aria-live="polite"></p>
+      </form>
       <div class="notice" role="note">
-        <strong>Consultation uniquement.</strong>
+        <strong>Registres du poêle en consultation uniquement.</strong>
         Les registres inconnus sont affichés comme valeurs brutes, sans fonction supposée. Le delta est lu dans le registre 9 ; seule la vitesse de descente des granulés reste marquée comme non documentée.
       </div>
       <p id="config-summary" class="muted" role="status">Chargement de la configuration…</p>
@@ -276,7 +285,7 @@
   </main>
 
   <footer class="container footer">
-    <p>Actualisation automatique toutes les 30 secondes.</p>
+    <p id="refresh-interval-footer">Actualisation automatique : chargement…</p>
   </footer>
 </body>
 </html>

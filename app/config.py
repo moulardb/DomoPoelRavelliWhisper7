@@ -8,6 +8,9 @@ from zoneinfo import ZoneInfo
 
 SETPOINT_MIN = 5
 SETPOINT_MAX = 28
+DEFAULT_POLL_INTERVAL = 30
+MIN_POLL_INTERVAL = 1
+MAX_POLL_INTERVAL = 60
 
 
 def _boolean(name: str, default: bool = False) -> bool:
@@ -27,7 +30,6 @@ class Config:
     mode: str
     stove_host: str
     db_path: Path
-    poll_interval: float
     request_timeout: float
     api_host: str
     api_port: int
@@ -48,11 +50,10 @@ class Config:
         stove_host = os.getenv("STOVE_HOST", "127.0.0.1").strip()
         if not stove_host:
             raise ValueError("STOVE_HOST is required")
-        poll_interval = float(os.getenv("POLL_INTERVAL", "30"))
         request_timeout = float(os.getenv("REQUEST_TIMEOUT", "5"))
         api_port = int(os.getenv("API_PORT", "8080"))
-        if poll_interval <= 0 or request_timeout <= 0:
-            raise ValueError("polling and timeout values must be positive")
+        if request_timeout <= 0:
+            raise ValueError("request timeout must be positive")
         if not 1 <= api_port <= 65535:
             raise ValueError("API_PORT is invalid")
         api_token = os.getenv("API_TOKEN", "")
@@ -67,7 +68,6 @@ class Config:
             mode=mode,
             stove_host=stove_host,
             db_path=Path(os.getenv("DB_PATH", "/data/domopoel.db")),
-            poll_interval=poll_interval,
             request_timeout=request_timeout,
             api_host=os.getenv("API_HOST", "127.0.0.1"),
             api_port=api_port,

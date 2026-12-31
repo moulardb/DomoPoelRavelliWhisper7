@@ -4,7 +4,14 @@ import os
 import unittest
 from unittest.mock import patch
 
-from app.config import Config, SETPOINT_MAX, SETPOINT_MIN
+from app.config import (
+    Config,
+    DEFAULT_POLL_INTERVAL,
+    MAX_POLL_INTERVAL,
+    MIN_POLL_INTERVAL,
+    SETPOINT_MAX,
+    SETPOINT_MIN,
+)
 
 
 class ConfigTests(unittest.TestCase):
@@ -22,6 +29,18 @@ class ConfigTests(unittest.TestCase):
         ):
             config = Config.from_env()
         self.assertFalse(hasattr(config, "thermostat_delta"))
+
+    def test_legacy_docker_poll_interval_is_ignored(self) -> None:
+        with patch.dict(
+            os.environ,
+            {"DOMOPOEL_MODE": "collector", "POLL_INTERVAL": "not-a-number"},
+            clear=True,
+        ):
+            config = Config.from_env()
+        self.assertFalse(hasattr(config, "poll_interval"))
+        self.assertEqual(DEFAULT_POLL_INTERVAL, 30)
+        self.assertEqual(MIN_POLL_INTERVAL, 1)
+        self.assertEqual(MAX_POLL_INTERVAL, 60)
 
     def test_api_token_is_required(self) -> None:
         with patch.dict(os.environ, {"DOMOPOEL_MODE": "api"}, clear=True):

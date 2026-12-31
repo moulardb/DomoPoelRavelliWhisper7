@@ -6,7 +6,7 @@ Le projet fournit un collecteur Docker, une base SQLite, une API authentifiée, 
 
 ## Architecture
 
-- `collector` : interroge le module toutes les 30 secondes, enregistre les mesures et détecte les alarmes.
+- `collector` : interroge le module selon l’intervalle configuré dans SQLite (**30 s par défaut**, de **1 à 60 s**), enregistre les mesures et détecte les alarmes.
 - `api` : expose l’interface web, l’état, l’historique, les alarmes, les commandes et les programmes.
 - `ntfy` : serveur de notifications privé pour l’application Android.
 - SQLite en mode WAL, partagé par `collector` et `api` sur le volume `domopoel-data`.
@@ -59,7 +59,6 @@ python3 -m app
 | Variable | Défaut | Rôle |
 |---|---:|---|
 | `STOVE_HOST` | `127.0.0.1` | IP ou nom d’hôte du module, sans schéma ni chemin |
-| `POLL_INTERVAL` | `30` | Intervalle de collecte en secondes |
 | `REQUEST_TIMEOUT` | `5` | Timeout HTTP en secondes |
 | `API_TOKEN` | obligatoire | Token Bearer de l’API |
 | `WEB_PASSWORD` | obligatoire | Mot de passe Basic de l’interface web, utilisateur `admin` |
@@ -68,6 +67,8 @@ python3 -m app
 | `TZ` | `Europe/Paris` | Fuseau des programmes et des périodes |
 | `BIND_ADDRESS` | `127.0.0.1` | Adresse hôte sur laquelle publier API et ntfy |
 | `NTFY_TOKEN` | vide | Token de publication du collecteur |
+
+L’intervalle d’actualisation n’est **plus une variable Docker**. Il est stocké dans SQLite (table `settings`, clé `poll_interval_seconds`) : **30 s par défaut**, avec des bornes **1–60 s**. Il se modifie dans l’onglet **Configuration** ; le collecteur le relit à chaque cycle et l’interface reprogramme son minuteur. La valeur est affichée dans le pied de page. L’ancienne variable `POLL_INTERVAL` est ignorée.
 
 Les consignes sont fixées par les constantes Python `SETPOINT_MIN = 5` et `SETPOINT_MAX = 28` dans [`app/config.py`](app/config.py). Il n’existe **plus de variables Docker correspondantes**. Les anciennes variables d’environnement `SETPOINT_MIN` et `SETPOINT_MAX` sont ignorées : elles ne peuvent ni élargir ni réduire cette plage de sécurité.
 
@@ -83,13 +84,14 @@ Authorization: Bearer VOTRE_TOKEN
 
 L’interface `/` et ses ressources statiques exigent exclusivement l’authentification Basic.
 
-Les POST `/api/v1` exigent `Content-Type: application/json`. Les écritures Basic exigent une origine identique à l’interface (`Origin` correspondant à `Host`, ou `Sec-Fetch-Site: same-origin`) ; les origines croisées sont refusées avec `403 cross_origin_write_refused`. Les clients Bearer sans en-tête `Origin` restent compatibles pour les scripts.
+Les POST `/api/v1` exigent `Content-Type: application/json`. Les écritures Basic exigent une origine identique à l’interface (`Origin` correspondant à `Host`, ou `Sec-Fetch-Site: same-origin`) ; les origines croisées sont refusées avec `403 cross_origin_write_refused`. Les clients Bearer sans en-tête `Origin` restent compatibles pour les scripts. `POST /api/v1/config` ne commande pas le poêle : il modifie uniquement le réglage SQLite et reste disponible avec `ALLOW_WRITES=false`, sous les mêmes contrôles d’authentification et d’origine.
 
 | Méthode | Route | Rôle |
 |---|---|---|
 | `GET` | `/api/v1/state` | Dernière mesure |
 | `GET` | `/api/v1/measurements?limit=100` | Dernières mesures, format historique compatible |
 | `GET` | `/api/v1/measurements?period=day` | Mesures de la période `day`, `week`, `month` ou `year`, sans `raw_json` |
+| `GET` | `/api/v1/measurements.csv?period=day` | Export CSV chronologique de la période sélectionnée |
 | `GET` | `/api/v1/pellet-usage?season=2026` | Estimation des kg et sacs par mois et pour la saison 2026-2027 |
 | `GET` | `/api/v1/thermostat` | Automatisme, état du poêle et code du registre 2, delta, seuil et dernière commande |
 | `POST` | `/api/v1/thermostat` | Arme ON ou désactive et arrête OFF avec `{ "enabled": true/false }` |
@@ -100,9 +102,14 @@ Les POST `/api/v1` exigent `Content-Type: application/json`. Les écritures Basi
 | `GET` | `/api/v1/schedules` | Liste les programmes |
 | `POST` | `/api/v1/schedules` | Crée un programme |
 | `DELETE` | `/api/v1/schedules/ID` | Supprime un programme |
-| `GET` | `/api/v1/config` | Bornes et état des sécurités |
+| `GET` | `/api/v1/config` | Bornes, sécurités et intervalle d’actualisation |
+| `POST` | `/api/v1/config` | Modifie `poll_interval_seconds` dans SQLite, avec validation 1–60 |
 
 Avec `period`, la borne `start` est incluse et `end` exclue, toutes les mesures de la période sont retournées et `limit` est ignoré. Sans `period`, le comportement historique par `limit` est conservé.
+
+### Export CSV
+
+Le bouton **Exporter CSV** de l’onglet **Historique** télécharge `/api/v1/measurements.csv?period=day` avec la période sélectionnée (`day`, `week`, `month` ou `year`, `day` par défaut). Le fichier est encodé en UTF-8 avec BOM pour Excel, utilise des virgules et présente les mesures dans l’ordre chronologique. Il contient `id`, `captured_at`, `ambient_temperature`, `setpoint`, `status_code`, `status`, `power`, `alarm_code`, `alarm_text` et `flame`, sans `raw_json`. Une période vide produit un fichier avec les seuls en-têtes. La route est authentifiée comme les autres routes API.
 
 Exemple de consigne, uniquement si `ALLOW_WRITES=true` :
 
@@ -118,9 +125,9 @@ La réponse `202` signifie que la commande est en attente, pas que le poêle l�
 
 ## Interface web
 
-La page `/` affiche un état global (`OK` si la mesure et les alarmes sont accessibles et qu’aucune alarme n’est active, `KO` sinon), la température ambiante, la consigne, la dernière mesure et les alarmes actives. Une flamme indique le fonctionnement du poêle ; une icône d’alarme la remplace et reste prioritaire lorsqu’une alarme est active. Elle s’actualise toutes les 30 secondes.
+La page `/` affiche un état global (`OK` si la mesure et les alarmes sont accessibles et qu’aucune alarme n’est active, `KO` sinon), la température ambiante, la consigne, la dernière mesure et les alarmes actives. Une flamme indique le fonctionnement du poêle ; une icône d’alarme la remplace et reste prioritaire lorsqu’une alarme est active. Elle s’actualise selon l’intervalle configuré dans SQLite et affiche cet intervalle dans le pied de page. Le bloc de commande suit le bouton **Actualiser** et précède les températures ; l’état du poêle n’y est présenté qu’une fois. Sur petit écran, le titre, le statut et la déconnexion restent alignés sur une ligne, avec un bouton de déconnexion compact.
 
-L’onglet **Historique** trace la température ambiante et la consigne avec un filtre calendaire : **journée par défaut**, semaine ISO, mois ou année, dans le fuseau `TZ`. L’onglet **Nombre de sacs** présente une estimation mensuelle et le total d’une saison de chauffe, du 1er septembre au 31 août. L’onglet **Configuration** consulte les paramètres documentés du poêle sans les modifier. L’onglet **Planifications** permet de créer, consulter et supprimer des plages de consigne.
+L’onglet **Historique** trace la température ambiante et la consigne avec un filtre calendaire : **journée par défaut**, semaine ISO, mois ou année, dans le fuseau `TZ`. L’onglet **Nombre de sacs** présente une estimation mensuelle et le total d’une saison de chauffe, du 1er septembre au 31 août. L’onglet **Configuration** règle l’actualisation et consulte les paramètres documentés du poêle sans les modifier. L’onglet **Planifications** permet de créer, consulter et supprimer des plages de consigne.
 
 Dans la page **Tableau de bord uniquement**, l’interface affiche séparément **« État du poêle : … (code) »**, issu du dernier enregistrement du registre 2, et **« Automatisme : armé / non armé »**, issu de SQLite. Sans mesure, l’état du poêle est « indisponible » ; il n’est jamais déduit de la dernière commande. Le bouton dynamique propose **« Armer le démarrage auto »** uniquement si le poêle est `off`, l’automatisme est désarmé et les sécurités sont valides. Dans tous les autres cas, il propose **« Arrêter le poêle »**, y compris pendant une alarme ou sans delta, tant que `ALLOW_WRITES=true`. ON arme seulement l’automatisme avec le delta du registre 9, sans ordre d’allumage direct ; OFF désarme et demande l’arrêt. Ce contrôle est masqué avec les autres onglets.
 
@@ -139,7 +146,7 @@ Après une collecte réussie, le collecteur exécute au maximum une consolidatio
 - le **jour courant conserve toutes les mesures** ;
 - pour chaque jour terminé, seule la **dernière mesure de chaque tranche de 5 minutes** est conservée, dans le fuseau `TZ` ;
 - les alarmes, commandes et planifications ne sont pas purgées ;
-- avec une collecte toutes les 30 secondes, les jours terminés utilisent environ **10 fois moins de points**.
+- avec la collecte par défaut toutes les 30 secondes, les jours terminés utilisent environ **10 fois moins de points**.
 
 Il s’agit du dernier point de la tranche, pas d’une moyenne : de brèves variations peuvent donc disparaître des mesures anciennes, tandis que les événements d’alarme restent dans leur table dédiée. Le mode `api` seul ne consolide rien ; le service `collector` doit tourner.
 
@@ -163,7 +170,7 @@ Hypothèses fixées dans [`app/pellets.py`](app/pellets.py) :
 
 Ces bornes de 0,94 à 1,49 kg/h viennent de la [fiche officielle du Whisper 7](https://fra.ravelligroup.it/produit/whisper-7/) et de son [manuel](https://fra.ravelligroup.it/wp-content/uploads/01_product_documents/Whisper%207%20(10004CR01)/5.1-Manuale_Whisper_7_FR.pdf). Ravelli précise que les valeurs sont indicatives et varient notamment avec les granulés utilisés.
 
-Chaque mesure est appliquée jusqu’à la suivante, avec un intervalle limité au mois, à la saison et à l’instant présent. L’intervalle compté est plafonné à **5 minutes**, ou à deux fois `POLL_INTERVAL` si cette valeur est plus grande. Au-delà, l’excédent est placé dans `unestimated_seconds` au lieu d’être inventé. Une puissance absente ou hors niveaux 1–5 est également signalée dans `unestimated_seconds` et exclue des kg et sacs estimés.
+Chaque mesure est appliquée jusqu’à la suivante, avec un intervalle limité au mois, à la saison et à l’instant présent. L’intervalle compté est plafonné à **5 minutes**, ou à deux fois l’intervalle d’actualisation configuré si cette valeur est plus grande. Au-delà, l’excédent est placé dans `unestimated_seconds` au lieu d’être inventé. Une puissance absente ou hors niveaux 1–5 est également signalée dans `unestimated_seconds` et exclue des kg et sacs estimés.
 
 La rétention quotidienne conserve un point toutes les 5 minutes pour les jours terminés : le calcul reste compatible avec ces points, mais l’estimation des jours anciens est moins précise que celle du jour courant. Les valeurs affichées sont arrondies ; l’API conserve aussi les secondes estimées et non estimées pour rendre les limites visibles.
 
@@ -180,9 +187,9 @@ L’état armé est enregistré dans SQLite dès l’acceptation de la commande 
 
 OFF désactive d’abord l’automatisme dans la même transaction SQLite que la création de la commande, puis envoie **`key=022&status=0` dans tous les cas** : poêle déjà arrêté ou en fonctionnement, sous le seuil ou pendant une alarme, y compris si la relecture précédant l’écriture échoue. OFF annule un ON encore en attente et reste accepté même si un démarrage automatique est en cours ; la fin de cette écriture ne peut pas réactiver l’automatisme. L’arrêt physique est traité par le collecteur au passage suivant. Une alarme, une lecture invalide, une coupure de collecte ou une écriture non confirmée **désarme l’automatisme** ; aucune répétition automatique n’est faite après un résultat incertain. Une commande interrompue pendant `sending` désarme également l’automatisme au redémarrage.
 
-L’interface utilise un bouton dynamique unique dans le seul onglet **Tableau de bord**, sans dialogue de confirmation. L’état physique affiché provient de la dernière mesure collectée, actualisée toutes les 30 secondes, et ne sert pas à armer implicitement l’automatisme. Le libellé et la commande envoyée sont synchronisés : « Armer le démarrage auto » n’est proposé que depuis l’état `off` avec un automatisme désarmé et des lectures valides ; tous les autres cas laissent **OFF** disponible. Les validations de l’API et du collecteur restent applicables, y compris pendant une alarme.
+L’interface utilise un bouton dynamique unique dans le seul onglet **Tableau de bord**, sans dialogue de confirmation. L’état physique affiché provient de la dernière mesure collectée, actualisée selon l’intervalle configuré, et ne sert pas à armer implicitement l’automatisme. Le libellé et la commande envoyée sont synchronisés : « Armer le démarrage auto » n’est proposé que depuis l’état `off` avec un automatisme désarmé et des lectures valides ; tous les autres cas laissent **OFF** disponible. Les validations de l’API et du collecteur restent applicables, y compris pendant une alarme.
 
-L’onglet **Configuration** et `GET /api/v1/stove-config` sont en **lecture seule**. Le collecteur enregistre des instantanés assainis des catégories **2** et **6** dans SQLite ; l’API ne contacte pas le poêle. Sont notamment affichés l’état, l’alarme, la température, le **delta du registre 9**, la consigne, la puissance, l’extracteur brut, l’horloge si présente, la configuration `175` et les ventilateurs documentés. Le rôle de `187`/`188` dépend de `175` et est affiché avec cette réserve. Les registres inconnus restent des valeurs brutes pour la rétro-ingénierie.
+L’onglet **Configuration** contient le réglage d’actualisation modifiable et les registres du poêle en **lecture seule**. `GET /api/v1/stove-config` reste en lecture seule. Le collecteur enregistre des instantanés assainis des catégories **2** et **6** dans SQLite ; l’API ne contacte pas le poêle. Sont notamment affichés l’état, l’alarme, la température, le **delta du registre 9**, la consigne, la puissance, l’extracteur brut, l’horloge si présente, la configuration `175` et les ventilateurs documentés. Le rôle de `187`/`188` dépend de `175` et est affiché avec cette réserve. Les registres inconnus restent des valeurs brutes pour la rétro-ingénierie.
 
 La **vitesse de descente des granulés / vis sans fin** n’est pas documentée pour ce modèle 8 : l’interface le signale au lieu d’inventer une valeur. Le registre `74` / catégorie 11 n’est pas utilisé. Les instantanés excluent SSID, noms, identifiants réseau et autres champs non nécessaires.
 

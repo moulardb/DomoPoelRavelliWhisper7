@@ -6,7 +6,7 @@ import time
 from datetime import date, datetime, timezone
 from typing import Any, Callable
 
-from .config import Config, SETPOINT_MAX, SETPOINT_MIN
+from .config import Config, DEFAULT_POLL_INTERVAL, SETPOINT_MAX, SETPOINT_MIN
 from .db import Database
 from .models import (
     PayloadError,
@@ -105,6 +105,13 @@ class Collector:
         if deleted:
             logging.info("history retention removed %d old measurements", deleted)
 
+    def _poll_interval(self) -> float:
+        try:
+            return float(self.database.get_poll_interval())
+        except Exception as error:
+            logging.error("poll interval read failed: %s", error)
+            return float(DEFAULT_POLL_INTERVAL)
+
     def run_forever(self) -> None:
         while not self._stop.is_set():
             started = time.monotonic()
@@ -113,7 +120,7 @@ class Collector:
             except Exception as error:
                 logging.error("collector iteration failed: %s", type(error).__name__)
             elapsed = time.monotonic() - started
-            self._stop.wait(max(0, self.config.poll_interval - elapsed))
+            self._stop.wait(max(0, self._poll_interval() - elapsed))
 
     def stop(self) -> None:
         self._stop.set()

@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import csv
+import io
 from datetime import datetime, timedelta, timezone
+from typing import Any
 from zoneinfo import ZoneInfo
 
 
@@ -30,3 +33,30 @@ def period_bounds(period: str, tz: ZoneInfo, now: datetime | None = None) -> tup
         start.astimezone(timezone.utc).isoformat(),
         end.astimezone(timezone.utc).isoformat(),
     )
+
+
+CSV_FIELDS = [
+    "id",
+    "captured_at",
+    "ambient_temperature",
+    "setpoint",
+    "status_code",
+    "status",
+    "power",
+    "alarm_code",
+    "alarm_text",
+    "flame",
+]
+
+
+def measurements_csv(measurements: list[dict[str, Any]]) -> bytes:
+    output = io.StringIO(newline="")
+    writer = csv.DictWriter(output, fieldnames=CSV_FIELDS, lineterminator="\n")
+    writer.writeheader()
+    ordered = sorted(
+        measurements,
+        key=lambda item: (item["captured_at"], item.get("id", 0)),
+    )
+    for measurement in ordered:
+        writer.writerow({field: measurement.get(field) for field in CSV_FIELDS})
+    return output.getvalue().encode("utf-8-sig")
